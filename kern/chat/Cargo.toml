@@ -6,8 +6,22 @@ rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
 
+[features]
+# Lets tests kill the process at a chosen point. Never enable it in the app.
+crash-points = ["dep:clearito-mls-openmls", "dep:clearito-mls-rs-engine"]
+
+[[bin]]
+name = "crash_helper"
+required-features = ["crash-points"]
+
+[[test]]
+name = "crash"
+required-features = ["crash-points"]
+
 [dependencies]
 clearito-mls-api.workspace = true
+clearito-mls-openmls = { workspace = true, optional = true }
+clearito-mls-rs-engine = { workspace = true, optional = true }
 getrandom.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true

@@ -161,6 +161,17 @@ impl State {
     }
 }
 
+/// Kills the process here if a crash test asks for it.
+#[cfg(feature = "crash-points")]
+fn crash_point(name: &str) {
+    if std::env::var("CLEARITO_CRASH_AT").is_ok_and(|at| at == name) {
+        std::process::abort();
+    }
+}
+
+#[cfg(not(feature = "crash-points"))]
+fn crash_point(_: &str) {}
+
 fn random_id() -> [u8; 16] {
     let mut id = [0; 16];
     getrandom::fill(&mut id).expect("the operating system provides randomness");
@@ -229,8 +240,12 @@ impl ChatEngine {
         }
         let id = random_id();
         let message = self.mls.encrypt(&tx, chat, &[&id, text.as_bytes()].concat())?;
+        crash_point("after_mls");
         tx.execute("INSERT INTO messages (chat, id, mine, text) VALUES (?1, ?2, 1, ?3)", (chat, id, text))?;
+        crash_point("after_message_insert");
+        crash_point("before_commit");
         tx.commit()?;
+        crash_point("after_commit");
         Ok(state.packet(chat, Some(message)))
     }
 
@@ -275,9 +290,11 @@ impl ChatEngine {
                 events.push(Event::Duplicate);
             } else {
                 let decrypted = mls.decrypt(&tx, &chat, &message)?;
+                crash_point("after_mls");
                 state.peer_seen = true;
                 state.pending_welcome = None;
                 events.push(store(&tx, &chat, &decrypted.plaintext)?);
+                crash_point("after_message_insert");
                 if state.pending_renewal.is_some() {
                     if decrypted.round == mls.round(&tx, &chat)? {
                         state.pending_renewal = None;
@@ -290,7 +307,9 @@ impl ChatEngine {
         }
 
         state.save(&tx, &chat)?;
+        crash_point("before_commit");
         tx.commit()?;
+        crash_point("after_commit");
         Ok(events)
     }
 
