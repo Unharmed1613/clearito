@@ -1,0 +1,19 @@
+[package]
+name = "clearito-chat"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+clearito-mls-api.workspace = true
+getrandom.workspace = true
+rusqlite.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+clearito-mls-openmls.workspace = true
+clearito-mls-rs-engine.workspace = true
+tempfile.workspace = true

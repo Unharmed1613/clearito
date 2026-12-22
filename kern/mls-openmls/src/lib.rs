@@ -1,0 +1,334 @@
+//! OpenMLS behind [`MlsEngine`].
+
+use std::fmt::Display;
+
+use clearito_mls_api::{ChatId, ContentType, Decrypted, Header, MlsEngine, MlsError};
+use openmls::prelude::tls_codec::{DeserializeBytes, Serialize as _};
+use openmls::prelude::*;
+use openmls_basic_credential::SignatureKeyPair;
+use openmls_libcrux_crypto::CryptoProvider;
+use openmls_sqlite_storage::{Codec, SqliteStorageProvider};
+use openmls_traits::OpenMlsProvider;
+use openmls_traits::crypto::OpenMlsCrypto;
+use rusqlite::{Connection, Transaction};
+
+/// MLS pads the plaintext to a multiple of this, so that the length says less about the text.
+const PADDING: usize = 256;
+/// Tolerated reordering and loss within one round. The second value matches the longest queue the
+/// server keeps for a device.
+const OUT_OF_ORDER: u32 = 32;
+const MAX_SKIPPED: u32 = 5000;
+
+pub struct OpenMlsEngine {
+    suite: Ciphersuite,
+    crypto: CryptoProvider,
+}
+
+impl OpenMlsEngine {
+    /// ML-KEM-768 with X25519 and ML-DSA-44 signatures.
+    pub fn new_0020() -> Self {
+        Self::new(Ciphersuite::MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44)
+    }
+
+    /// ML-KEM-768 with X25519 and classic Ed25519 signatures.
+    pub fn new_0011() -> Self {
+        Self::new(Ciphersuite::MLS_128_MLKEM768X25519_AES256GCM_SHA384_Ed25519)
+    }
+
+    fn new(suite: Ciphersuite) -> Self {
+        let crypto = CryptoProvider::new().expect("the operating system provides randomness");
+        Self { suite, crypto }
+    }
+
+    fn provider<'a>(&'a self, tx: &'a Transaction) -> Provider<'a> {
+        Provider { crypto: &self.crypto, storage: SqliteStorageProvider::new(tx) }
+    }
+
+    fn identity(&self, tx: &Transaction) -> Result<(SignatureKeyPair, CredentialWithKey), MlsError> {
+        let (device, public): (Vec<u8>, Vec<u8>) =
+            tx.query_row("SELECT device, public_key FROM openmls_identity", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let keys = SignatureKeyPair::read(&self.provider(tx).storage, &public, self.suite.signature_algorithm())
+            .ok_or_else(|| MlsError::Storage("signature key is missing".into()))?;
+        let credential =
+            CredentialWithKey { credential: BasicCredential::new(device).into(), signature_key: public.into() };
+        Ok((keys, credential))
+    }
+
+    fn load(&self, tx: &Transaction, chat: &ChatId) -> Result<MlsGroup, MlsError> {
+        MlsGroup::load(&self.provider(tx).storage, &GroupId::from_slice(chat))?.ok_or(MlsError::UnknownChat)
+    }
+
+    /// Checks the readable header first, so that a message of the wrong kind uses up no key.
+    fn process(
+        &self,
+        tx: &Transaction,
+        group: &mut MlsGroup,
+        bytes: &[u8],
+        expected: ContentType,
+    ) -> Result<ProcessedMessage, MlsError> {
+        match Header::parse(bytes) {
+            Some(header) if header.content == expected => {}
+            Some(_) => return Err(MlsError::Invalid("unexpected content type".into())),
+            None => return Err(MlsError::Undecryptable),
+        }
+        let message = MlsMessageIn::tls_deserialize_exact_bytes(bytes).map_err(|_| MlsError::Undecryptable)?;
+        let message = message.try_into_protocol_message().map_err(|_| MlsError::Undecryptable)?;
+        group.process_message(&self.provider(tx), message).map_err(|e| match e {
+            ProcessMessageError::StorageError(e) => e.into(),
+            // OpenMLS does not export the inner error types. A test in tests/contract.rs notices a rename.
+            ProcessMessageError::ValidationError(ValidationError::UnableToDecrypt(inner))
+                if format!("{inner:?}").contains("SecretReuseError") =>
+            {
+                MlsError::AlreadyUsed
+            }
+            _ => MlsError::Undecryptable,
+        })
+    }
+}
+
+struct Provider<'a> {
+    crypto: &'a CryptoProvider,
+    storage: SqliteStorageProvider<Cbor, &'a Connection>,
+}
+
+impl<'a> OpenMlsProvider for Provider<'a> {
+    type CryptoProvider = CryptoProvider;
+    type RandProvider = CryptoProvider;
+    type StorageProvider = SqliteStorageProvider<Cbor, &'a Connection>;
+
+    fn storage(&self) -> &Self::StorageProvider {
+        &self.storage
+    }
+
+    fn crypto(&self) -> &CryptoProvider {
+        self.crypto
+    }
+
+    fn rand(&self) -> &CryptoProvider {
+        self.crypto
+    }
+}
+
+#[derive(Default)]
+struct Cbor;
+
+#[derive(Debug)]
+struct CborError(String);
+
+impl Display for CborError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CborError {}
+
+impl Codec for Cbor {
+    type Error = CborError;
+
+    fn to_vec<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, CborError> {
+        let mut out = Vec::new();
+        ciborium::into_writer(value, &mut out).map_err(|e| CborError(e.to_string()))?;
+        Ok(out)
+    }
+
+    fn from_slice<T: serde::de::DeserializeOwned>(slice: &[u8]) -> Result<T, CborError> {
+        ciborium::from_reader(slice).map_err(|e| CborError(e.to_string()))
+    }
+}
+
+fn invalid(e: impl Display) -> MlsError {
+    MlsError::Invalid(e.to_string())
+}
+
+fn bytes(message: &MlsMessageOut) -> Result<Vec<u8>, MlsError> {
+    message.tls_serialize_detached().map_err(invalid)
+}
+
+fn join_config() -> MlsGroupJoinConfig {
+    MlsGroupJoinConfig::builder()
+        .wire_format_policy(PURE_CIPHERTEXT_WIRE_FORMAT_POLICY)
+        .use_ratchet_tree_extension(true)
+        .padding_size(PADDING)
+        .sender_ratchet_configuration(SenderRatchetConfiguration::new(OUT_OF_ORDER, MAX_SKIPPED))
+        .set_past_epoch_deletion_policy(PastEpochDeletionPolicy::MaxEpochs(1))
+        .build()
+}
+
+impl MlsEngine for OpenMlsEngine {
+    fn name(&self) -> &'static str {
+        match self.suite {
+            Ciphersuite::MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44 => "openmls-0020",
+            _ => "openmls-0011",
+        }
+    }
+
+    fn migrate(&self, db: &mut Connection) -> Result<(), MlsError> {
+        SqliteStorageProvider::<Cbor, &mut Connection>::new(db)
+            .run_migrations()
+            .map_err(|e| MlsError::Storage(e.to_string()))?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS openmls_identity (
+                id INTEGER PRIMARY KEY CHECK (id = 1), device BLOB NOT NULL, public_key BLOB NOT NULL
+            ) STRICT",
+        )?;
+        Ok(())
+    }
+
+    fn create_identity(&self, tx: &Transaction, device: &[u8; 16]) -> Result<(), MlsError> {
+        let scheme = self.suite.signature_algorithm();
+        let (private, public) = self.crypto.signature_key_gen(scheme).map_err(invalid)?;
+        tx.execute("INSERT INTO openmls_identity (id, device, public_key) VALUES (1, ?1, ?2)", (device, &public))?;
+        SignatureKeyPair::from_raw(scheme, private, public).store(&self.provider(tx).storage)?;
+        Ok(())
+    }
+
+    fn key_packages(&self, tx: &Transaction, count: usize, last_resort: bool) -> Result<Vec<Vec<u8>>, MlsError> {
+        let (keys, credential) = self.identity(tx)?;
+        let provider = self.provider(tx);
+        let one = || {
+            let mut builder = KeyPackage::builder();
+            if last_resort {
+                builder = builder.mark_as_last_resort();
+            }
+            let bundle = builder
+                .build(self.suite, &provider, &keys.signer(&self.crypto), credential.clone())
+                .map_err(invalid)?;
+            bytes(&bundle.key_package().clone().into())
+        };
+        (0..count).map(|_| one()).collect()
+    }
+
+    fn start_chat(&self, tx: &Transaction, chat: &ChatId, peer_key_package: &[u8]) -> Result<Vec<u8>, MlsError> {
+        if !matches!(self.load(tx, chat), Err(MlsError::UnknownChat)) {
+            return Err(MlsError::Invalid("chat exists".into()));
+        }
+        let message = MlsMessageIn::tls_deserialize_exact_bytes(peer_key_package).map_err(invalid)?;
+        let MlsMessageBodyIn::KeyPackage(package) = message.extract() else {
+            return Err(MlsError::Invalid("not a key package".into()));
+        };
+        let package = package.validate(&self.crypto, ProtocolVersion::Mls10).map_err(invalid)?;
+        if package.ciphersuite() != self.suite {
+            return Err(MlsError::Invalid("other cipher suite".into()));
+        }
+
+        let (keys, credential) = self.identity(tx)?;
+        let signer = keys.signer(&self.crypto);
+        let provider = self.provider(tx);
+        let mut group = MlsGroup::builder()
+            .with_group_id(GroupId::from_slice(chat))
+            .ciphersuite(self.suite)
+            .with_wire_format_policy(PURE_CIPHERTEXT_WIRE_FORMAT_POLICY)
+            .use_ratchet_tree_extension(true)
+            .padding_size(PADDING)
+            .sender_ratchet_configuration(SenderRatchetConfiguration::new(OUT_OF_ORDER, MAX_SKIPPED))
+            .set_past_epoch_deletion_policy(PastEpochDeletionPolicy::MaxEpochs(1))
+            .build(&provider, &signer, credential)
+            .map_err(invalid)?;
+        // Nobody else is in the group yet, so only the welcome has to be sent, not the commit.
+        let (_commit, welcome, _info) = group.add_members(&provider, &signer, &[package]).map_err(invalid)?;
+        group.merge_pending_commit(&provider).map_err(invalid)?;
+        bytes(&welcome)
+    }
+
+    fn join_chat(&self, tx: &Transaction, welcome: &[u8]) -> Result<ChatId, MlsError> {
+        let message = MlsMessageIn::tls_deserialize_exact_bytes(welcome).map_err(invalid)?;
+        let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
+            return Err(MlsError::Invalid("not a welcome".into()));
+        };
+        if welcome.ciphersuite() != self.suite {
+            return Err(MlsError::Invalid("other cipher suite".into()));
+        }
+        let provider = self.provider(tx);
+        let staged =
+            StagedWelcome::new_from_welcome(&provider, &join_config(), welcome, None).map_err(invalid)?;
+        let chat: ChatId = staged
+            .group_context()
+            .group_id()
+            .as_slice()
+            .try_into()
+            .map_err(|_| MlsError::Invalid("group id has the wrong length".into()))?;
+        if staged.members().count() != 2 {
+            return Err(MlsError::Invalid("a chat has two members".into()));
+        }
+        if !matches!(self.load(tx, &chat), Err(MlsError::UnknownChat)) {
+            return Err(MlsError::Invalid("chat exists".into()));
+        }
+        staged.into_group(&provider).map_err(invalid)?;
+        Ok(chat)
+    }
+
+    fn encrypt(&self, tx: &Transaction, chat: &ChatId, plaintext: &[u8]) -> Result<Vec<u8>, MlsError> {
+        let mut group = self.load(tx, chat)?;
+        let (keys, _) = self.identity(tx)?;
+        let message =
+            group.create_message(&self.provider(tx), &keys.signer(&self.crypto), plaintext).map_err(invalid)?;
+        bytes(&message)
+    }
+
+    fn decrypt(&self, tx: &Transaction, chat: &ChatId, message: &[u8]) -> Result<Decrypted, MlsError> {
+        let mut group = self.load(tx, chat)?;
+        let processed = self.process(tx, &mut group, message, ContentType::Application)?;
+        let round = processed.epoch().as_u64();
+        match processed.into_content() {
+            ProcessedMessageContent::ApplicationMessage(m) => Ok(Decrypted { plaintext: m.into_bytes(), round }),
+            _ => Err(MlsError::Invalid("not a message from the other side".into())),
+        }
+    }
+
+    fn renew(&self, tx: &Transaction, chat: &ChatId) -> Result<Vec<u8>, MlsError> {
+        let mut group = self.load(tx, chat)?;
+        let (keys, _) = self.identity(tx)?;
+        let provider = self.provider(tx);
+        let bundle = group
+            .self_update(&provider, &keys.signer(&self.crypto), LeafNodeParameters::default())
+            .map_err(invalid)?;
+        let commit = bytes(bundle.commit())?;
+        group.merge_pending_commit(&provider).map_err(invalid)?;
+        Ok(commit)
+    }
+
+    fn apply_renewal(&self, tx: &Transaction, chat: &ChatId, commit: &[u8]) -> Result<(), MlsError> {
+        let mut group = self.load(tx, chat)?;
+        let processed = self.process(tx, &mut group, commit, ContentType::Commit)?;
+        let ProcessedMessageContent::StagedCommitMessage(staged) = processed.into_content() else {
+            return Err(MlsError::Invalid("not a renewal".into()));
+        };
+        // A renewal replaces keys and nothing else: no members come or go, nobody changes identity.
+        if staged.queued_proposals().next().is_some() {
+            return Err(MlsError::Invalid("renewal contains proposals".into()));
+        }
+        let own = group.own_leaf_index();
+        let same_identity = staged.update_path_leaf_node().is_some_and(|leaf| {
+            group.members().any(|m| {
+                m.index != own
+                    && m.credential == *leaf.credential()
+                    && m.signature_key == leaf.signature_key().as_slice()
+            })
+        });
+        if !same_identity {
+            return Err(MlsError::Invalid("renewal changes the identity".into()));
+        }
+        group.merge_staged_commit(&self.provider(tx), *staged).map_err(invalid)
+    }
+
+    fn forget_previous_round(&self, tx: &Transaction, chat: &ChatId) -> Result<(), MlsError> {
+        let mut group = self.load(tx, chat)?;
+        let provider = self.provider(tx);
+        for keep in [0, 1] {
+            group
+                .set_past_epoch_deletion_policy(&provider, PastEpochDeletionPolicy::MaxEpochs(keep))
+                .map_err(invalid)?;
+        }
+        Ok(())
+    }
+
+    fn round(&self, tx: &Transaction, chat: &ChatId) -> Result<u64, MlsError> {
+        Ok(self.load(tx, chat)?.epoch().as_u64())
+    }
+
+    fn delete_chat(&self, tx: &Transaction, chat: &ChatId) -> Result<(), MlsError> {
+        self.load(tx, chat)?.delete(&self.provider(tx).storage)?;
+        Ok(())
+    }
+}

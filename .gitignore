@@ -14,3 +14,7 @@ keystore.properties
 keystore/*.properties
 .superpowers/
 captures/
+target/
+app/src/main/jniLibs/
+app/src/main/java/uniffi/
+mitschnitt.jsonl
