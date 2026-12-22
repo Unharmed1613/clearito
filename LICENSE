@@ -1,0 +1,31 @@
+clearito Source-Available License
+Copyright (c) 2026 Timo Genzen. All rights reserved.
+
+The rights holder of this source code is Timo Genzen.
+
+1. What you may do
+   You may view and read the source code in this repository in order to
+   inspect and review it.
+
+2. What needs written permission
+   Without prior written permission from Timo Genzen you may not use, run,
+   build, copy, modify or distribute the source code, in whole or in part,
+   or anything derived from it.
+
+3. Published app
+   This license covers the source code. Anyone may install and use the
+   finished clearito app as published by Timo Genzen, for example in an
+   app store.
+
+4. Other rights
+   Third-party libraries, and third-party source code copied into this
+   repository, remain under their own licenses. Such code is marked with its
+   license, and sections 1 and 2 do not restrict it. Rights that you
+   have under mandatory law, or under the GitHub Terms of Service for
+   viewing and forking public repositories on GitHub, are not affected.
+
+5. No warranty
+   The source code is provided "as is", without warranty of any kind, to the
+   extent permitted by law.
+
+This is not an open source license.
