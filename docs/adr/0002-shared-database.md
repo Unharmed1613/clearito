@@ -13,7 +13,7 @@ The Rust core opens the only connection and runs every transaction. Kotlin reads
 An MLS library has to work inside a transaction it is given and must not keep state in memory between calls.
 
 - OpenMLS: its SQLite storage accepts a borrowed connection, so it writes straight into the transaction.
-- mls-rs: it wants storage it can own. A buffer loads the chat from the transaction and writes it back afterwards.
+- mls-rs: it wanted storage it can own, so a buffer loaded the chat from the transaction and wrote it back. It was dropped, see 0001.
 
 ## Consequences
 

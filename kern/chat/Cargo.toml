@@ -8,7 +8,7 @@ publish.workspace = true
 
 [features]
 # Lets tests kill the process at a chosen point. Never enable it in the app.
-crash-points = ["dep:clearito-mls-openmls", "dep:clearito-mls-rs-engine"]
+crash-points = ["dep:clearito-mls-openmls"]
 
 [[bin]]
 name = "crash_helper"
@@ -21,7 +21,6 @@ required-features = ["crash-points"]
 [dependencies]
 clearito-mls-api.workspace = true
 clearito-mls-openmls = { workspace = true, optional = true }
-clearito-mls-rs-engine = { workspace = true, optional = true }
 getrandom.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true
@@ -29,5 +28,4 @@ zeroize.workspace = true
 
 [dev-dependencies]
 clearito-mls-openmls.workspace = true
-clearito-mls-rs-engine.workspace = true
 tempfile.workspace = true

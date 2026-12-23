@@ -18,6 +18,5 @@ tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 
 [dev-dependencies]
 clearito-mls-openmls.workspace = true
-clearito-mls-rs-engine.workspace = true
 tempfile.workspace = true
 ureq = { version = "3", default-features = false, features = ["json"] }

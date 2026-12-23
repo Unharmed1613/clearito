@@ -10,12 +10,11 @@ publish.workspace = true
 clearito-chat.workspace = true
 clearito-mls-api.workspace = true
 clearito-mls-openmls = { workspace = true, optional = true }
-clearito-mls-rs-engine = { workspace = true, optional = true }
 rusqlite.workspace = true
 tempfile = { workspace = true, optional = true }
 
 [features]
-cli = ["dep:clearito-mls-openmls", "dep:clearito-mls-rs-engine", "dep:tempfile"]
+cli = ["dep:clearito-mls-openmls", "dep:tempfile"]
 
 [[bin]]
 name = "measure"

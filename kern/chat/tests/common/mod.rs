@@ -64,9 +64,9 @@ pub fn connected(make: Make) -> (Phone, Phone, ChatId) {
     (a, b, id)
 }
 
-/// Declares the tests once per library and cipher suite.
+/// Declares the tests once per cipher suite.
 #[macro_export]
-macro_rules! for_all_libraries {
+macro_rules! for_all_suites {
     ($($name:ident)*) => {
         mod openmls_0020 {
             $(#[test] fn $name() {
@@ -76,11 +76,6 @@ macro_rules! for_all_libraries {
         mod openmls_0011 {
             $(#[test] fn $name() {
                 super::$name(|| Box::new(clearito_mls_openmls::OpenMlsEngine::new_0011()));
-            })*
-        }
-        mod mls_rs {
-            $(#[test] fn $name() {
-                super::$name(|| Box::new(clearito_mls_rs_engine::MlsRsEngine::new()));
             })*
         }
     };

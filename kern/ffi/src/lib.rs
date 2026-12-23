@@ -87,12 +87,8 @@ fn unhex(text: &str) -> Result<[u8; 16], KernError> {
 
 fn library(name: &str) -> Result<Box<dyn MlsEngine>, KernError> {
     match name {
-        #[cfg(feature = "openmls")]
         "openmls-0020" => Ok(Box::new(clearito_mls_openmls::OpenMlsEngine::new_0020())),
-        #[cfg(feature = "openmls")]
         "openmls-0011" => Ok(Box::new(clearito_mls_openmls::OpenMlsEngine::new_0011())),
-        #[cfg(feature = "mls-rs")]
-        "mls-rs" => Ok(Box::new(clearito_mls_rs_engine::MlsRsEngine::new())),
         _ => Err(failed(format!("unknown library {name}"))),
     }
 }
@@ -186,7 +182,7 @@ mod tests {
 
     #[test]
     fn every_library_chats_through_the_bindings() {
-        for name in ["openmls-0020", "openmls-0011", "mls-rs"] {
+        for name in ["openmls-0020", "openmls-0011"] {
             let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
             let open = |dir: &tempfile::TempDir| {
                 TestChat::open(dir.path().to_str().unwrap().into(), vec![1; 32], name.into()).unwrap()
@@ -231,7 +227,7 @@ mod tests {
 
     #[test]
     fn measures_every_library() {
-        for name in ["openmls-0020", "openmls-0011", "mls-rs"] {
+        for name in ["openmls-0020", "openmls-0011"] {
             let dir = tempfile::tempdir().unwrap();
             let table = measure(dir.path().to_str().unwrap().into(), name.into(), 2).unwrap();
             assert!(

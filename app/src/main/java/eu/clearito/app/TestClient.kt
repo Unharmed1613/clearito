@@ -49,7 +49,7 @@ class TestClient private constructor(private val context: Context) {
     val state: StateFlow<TestState> = mutableState.asStateFlow()
 
     init {
-        use(prefs.getString("library", null) ?: LIBRARIES.first())
+        use(prefs.getString("library", null).takeIf { it in LIBRARIES } ?: LIBRARIES.first())
     }
 
     /** Switches the library. Each one has its own database, device id and chat. */
@@ -234,7 +234,7 @@ class TestClient private constructor(private val context: Context) {
     }
 
     companion object {
-        val LIBRARIES = listOf("openmls-0020", "openmls-0011", "mls-rs")
+        val LIBRARIES = listOf("openmls-0020", "openmls-0011")
         private const val KEY_ALIAS = "database"
         private const val IV_SIZE = 12
         private var instance: TestClient? = null

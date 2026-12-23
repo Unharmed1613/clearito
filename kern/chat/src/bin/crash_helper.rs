@@ -7,13 +7,11 @@ use std::path::Path;
 use clearito_chat::ChatEngine;
 use clearito_mls_api::MlsEngine;
 use clearito_mls_openmls::OpenMlsEngine;
-use clearito_mls_rs_engine::MlsRsEngine;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let mls: Box<dyn MlsEngine> = match args[0] {
-        "mls-rs" => Box::new(MlsRsEngine::new()),
         "openmls-0011" => Box::new(OpenMlsEngine::new_0011()),
         "openmls-0020" => Box::new(OpenMlsEngine::new_0020()),
         other => panic!("unknown library {other}"),

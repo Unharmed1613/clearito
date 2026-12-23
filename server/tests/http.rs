@@ -212,8 +212,3 @@ fn second_chat_uses_the_last_resort(make: fn() -> Box<dyn MlsEngine>) {
 fn second_chat_uses_the_last_resort_openmls() {
     second_chat_uses_the_last_resort(|| Box::new(clearito_mls_openmls::OpenMlsEngine::new_0020()));
 }
-
-#[test]
-fn second_chat_uses_the_last_resort_mls_rs() {
-    second_chat_uses_the_last_resort(|| Box::new(clearito_mls_rs_engine::MlsRsEngine::new()));
-}

@@ -1,6 +1,6 @@
 # 0001: OpenMLS as the MLS library
 
-Status: proposed
+Status: accepted, 2026-12-23. The mls-rs adapter has been removed; it is in the history at 844f4d6.
 
 ## Context
 

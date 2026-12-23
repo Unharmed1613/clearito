@@ -8,7 +8,7 @@ use clearito_chat::{ChatError, Event, Packet};
 use clearito_mls_api::{Header, MlsError};
 use common::{Make, Phone, connected, started};
 
-for_all_libraries! {
+for_all_suites! {
     turns_alternate monologue_renews_once both_send_at_once first_packets_lost offline_forty_days
     duplicate_packet damaged_packet_changes_nothing renewal_without_message_confirms
     history_survives_reopen chat_with_unknown_id_is_refused
