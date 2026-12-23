@@ -1,6 +1,6 @@
 # 0002: The Rust core owns the database
 
-Status: accepted for stage 1
+Status: accepted
 
 ## Context
 

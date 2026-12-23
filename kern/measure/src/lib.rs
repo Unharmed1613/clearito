@@ -77,12 +77,15 @@ pub fn measure(mls: &dyn MlsEngine, dir: &Path, runs: usize) -> Result<String, M
     // Message ids take 16 bytes, see the chat engine.
     let short = [b'x'; 16 + 20];
     let long = [b'x'; 16 + 4000];
+    // The limit counts characters, and one character takes up to 4 bytes.
+    let longest = [b'x'; 16 + 4 * 4000];
     for _ in 0..runs {
         let m = a.timed(&mut send, |mls, tx| mls.encrypt(tx, &chat, &short))?;
         b.timed(&mut receive, |mls, tx| mls.decrypt(tx, &chat, &m))?;
     }
     let short = a.run(|mls, tx| mls.encrypt(tx, &chat, &short))?;
     let long = a.run(|mls, tx| mls.encrypt(tx, &chat, &long))?;
+    let longest = a.run(|mls, tx| mls.encrypt(tx, &chat, &longest))?;
 
     let mut commit = Vec::new();
     for i in 0..runs {
@@ -114,6 +117,7 @@ pub fn measure(mls: &dyn MlsEngine, dir: &Path, runs: usize) -> Result<String, M
         ("renewal", commit.len()),
         ("message, 20 characters", short.len()),
         ("message, 4000 characters", long.len()),
+        ("message, 4000 emoji", longest.len()),
         ("packet: message 20", packet(None, None, &short)),
         (
             "packet: message 20 + renewal",
@@ -130,6 +134,14 @@ pub fn measure(mls: &dyn MlsEngine, dir: &Path, runs: usize) -> Result<String, M
         (
             "packet: message 4000 + welcome",
             packet(Some(&welcome), None, &long),
+        ),
+        (
+            "packet: message 4000 emoji + renewal",
+            packet(None, Some(&commit), &longest),
+        ),
+        (
+            "packet: message 4000 emoji + welcome",
+            packet(Some(&welcome), None, &longest),
         ),
     ] {
         out += &format!("| {name} | {size} |\n");
