@@ -20,6 +20,17 @@ pub enum ChatError {
     OtherLibrary(String),
 }
 
+impl ChatError {
+    /// The database did not work, so the same call can succeed later. A packet that caused such an
+    /// error must be kept.
+    pub fn is_temporary(&self) -> bool {
+        matches!(
+            self,
+            ChatError::Db(DbError::Sqlite(_)) | ChatError::Mls(MlsError::Storage(_))
+        )
+    }
+}
+
 impl fmt::Display for ChatError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

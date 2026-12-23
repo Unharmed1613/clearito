@@ -4,7 +4,7 @@ use std::fmt::Display;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use clearito_chat::ChatEngine;
+use clearito_chat::{ChatEngine, ChatError};
 use clearito_mls_api::MlsEngine;
 
 uniffi::setup_scaffolding!();
@@ -12,12 +12,15 @@ uniffi::setup_scaffolding!();
 #[derive(Debug, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum KernError {
+    /// The database did not work, for example because the disk is full. The same call can succeed later.
+    Temporary(String),
+    /// Trying again gives the same result.
     Failed(String),
 }
 
 impl Display for KernError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let KernError::Failed(text) = self;
+        let (KernError::Temporary(text) | KernError::Failed(text)) = self;
         f.write_str(text)
     }
 }
@@ -26,6 +29,15 @@ impl std::error::Error for KernError {}
 
 fn failed(e: impl Display) -> KernError {
     KernError::Failed(e.to_string())
+}
+
+impl From<ChatError> for KernError {
+    fn from(e: ChatError) -> Self {
+        match e.is_temporary() {
+            true => KernError::Temporary(e.to_string()),
+            false => failed(e),
+        }
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -102,9 +114,11 @@ impl TestChat {
     pub fn open(dir: String, key: Vec<u8>, engine: String) -> Result<Self, KernError> {
         let key = key.try_into().map_err(|_| failed("the key needs 32 bytes"))?;
         let path = Path::new(&dir).join(format!("{engine}.db"));
-        Ok(Self(Mutex::new(
-            ChatEngine::open(&path, &key, library(&engine)?).map_err(failed)?,
-        )))
+        Ok(Self(Mutex::new(ChatEngine::open(
+            &path,
+            &key,
+            library(&engine)?,
+        )?)))
     }
 
     pub fn device_id(&self) -> String {
@@ -112,29 +126,24 @@ impl TestChat {
     }
 
     pub fn key_packages(&self, count: u32, last_resort: bool) -> Result<Vec<Vec<u8>>, KernError> {
-        self.engine()
-            .key_packages(count as usize, last_resort)
-            .map_err(failed)
+        Ok(self.engine().key_packages(count as usize, last_resort)?)
     }
 
     pub fn start(&self, peer_key_package: Vec<u8>) -> Result<String, KernError> {
-        self.engine()
-            .start(&peer_key_package)
-            .map(|id| hex(&id))
-            .map_err(failed)
+        Ok(hex(&self.engine().start(&peer_key_package)?))
     }
 
     pub fn send(&self, chat: String, text: String) -> Result<Vec<u8>, KernError> {
-        self.engine().send(&unhex(&chat)?, &text).map_err(failed)
+        Ok(self.engine().send(&unhex(&chat)?, &text)?)
     }
 
     pub fn receive(&self, packet: Vec<u8>) -> Result<Vec<Event>, KernError> {
-        let events = self.engine().receive(&packet).map_err(failed)?;
+        let events = self.engine().receive(&packet)?;
         Ok(events.into_iter().map(Event::from).collect())
     }
 
     pub fn history(&self, chat: String) -> Result<Vec<StoredMessage>, KernError> {
-        let messages = self.engine().history(&unhex(&chat)?).map_err(failed)?;
+        let messages = self.engine().history(&unhex(&chat)?)?;
         Ok(messages
             .into_iter()
             .map(|m| StoredMessage {
@@ -146,7 +155,7 @@ impl TestChat {
     }
 
     pub fn round(&self, chat: String) -> Result<u64, KernError> {
-        self.engine().round(&unhex(&chat)?).map_err(failed)
+        Ok(self.engine().round(&unhex(&chat)?)?)
     }
 }
 
@@ -192,6 +201,32 @@ mod tests {
             assert_eq!(b.history(chat.clone()).unwrap().len(), 1);
             assert_eq!(a.round(chat.clone()).unwrap(), b.round(chat).unwrap());
         }
+    }
+
+    /// The app may only delete a packet from the server if trying again is pointless.
+    #[test]
+    fn only_temporary_errors_are_worth_another_try() {
+        let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let open = |dir: &tempfile::TempDir| {
+            TestChat::open(
+                dir.path().to_str().unwrap().into(),
+                vec![1; 32],
+                "openmls-0011".into(),
+            )
+            .unwrap()
+        };
+        let (a, b) = (open(&dir_a), open(&dir_b));
+        let chat = a.start(b.key_packages(1, false).unwrap().remove(0)).unwrap();
+        let packet = a.send(chat.clone(), "kept".into()).unwrap();
+
+        let other = clearito_chat::db::open(&dir_b.path().join("openmls-0011.db"), &[1; 32]).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert!(matches!(b.receive(packet.clone()), Err(KernError::Temporary(_))));
+        other.execute_batch("ROLLBACK").unwrap();
+        b.receive(packet).unwrap();
+        assert_eq!(b.history(chat).unwrap()[0].text, "kept");
+
+        assert!(matches!(b.receive(vec![1, 2, 3]), Err(KernError::Failed(_))));
     }
 
     #[test]

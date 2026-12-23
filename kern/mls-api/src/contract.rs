@@ -1,5 +1,8 @@
 //! Tests every library behind [`MlsEngine`] has to pass.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use rusqlite::{Connection, Transaction};
 use tempfile::TempDir;
 
@@ -341,6 +344,63 @@ pub fn long_messages_and_padding(make: Make) {
     );
 }
 
+impl Peer {
+    /// Runs `work` again and again, and each time the database stops working a little later, until
+    /// it gets through. Nothing is saved.
+    fn fails_with_storage_error<T: std::fmt::Debug>(
+        &mut self,
+        what: &str,
+        work: impl Fn(&dyn MlsEngine, &Transaction) -> Result<T, MlsError>,
+    ) {
+        let left = Arc::new(AtomicI64::new(i64::MAX));
+        let handler = {
+            let left = left.clone();
+            move || left.fetch_sub(1, Ordering::Relaxed) <= 0
+        };
+        self.db.progress_handler(1, Some(handler)).unwrap();
+        let (mut steps, mut failures) = (0, 0);
+        loop {
+            let tx = self.db.transaction().unwrap();
+            left.store(steps, Ordering::Relaxed);
+            let result = work(&*self.mls, &tx);
+            left.store(i64::MAX, Ordering::Relaxed);
+            drop(tx);
+            match result {
+                Ok(_) => break,
+                Err(MlsError::Storage(_)) => failures += 1,
+                Err(e) => panic!("{what}, database fails after {steps} steps: {e:?}"),
+            }
+            steps += 1 + steps / 20;
+        }
+        assert!(failures > 0, "{what} never touched the database");
+        self.db.progress_handler(0, None::<fn() -> bool>).unwrap();
+    }
+}
+
+/// A full disk is temporary, a forged message is not. Mixing them up would lose messages.
+pub fn database_errors_are_recognized(make: Make) {
+    let (mut a, mut b) = (Peer::new(make, 1), Peer::new(make, 2));
+    let package = b.package(false);
+    b.fails_with_storage_error("key package", |mls, tx| mls.key_packages(tx, 1, true));
+    a.fails_with_storage_error("start", |mls, tx| mls.start_chat(tx, &CHAT, &package));
+    let welcome = a.tx(|mls, tx| mls.start_chat(tx, &CHAT, &package)).unwrap();
+    b.fails_with_storage_error("join", |mls, tx| mls.join_chat(tx, &welcome));
+    b.tx(|mls, tx| mls.join_chat(tx, &welcome)).unwrap();
+
+    a.fails_with_storage_error("encrypt", |mls, tx| mls.encrypt(tx, &CHAT, b"x"));
+    let message = a.encrypt("kept");
+    b.fails_with_storage_error("decrypt", |mls, tx| mls.decrypt(tx, &CHAT, &message));
+    a.fails_with_storage_error("renew", |mls, tx| mls.renew(tx, &CHAT));
+    let commit = a.renew();
+    b.fails_with_storage_error("apply", |mls, tx| mls.apply_renewal(tx, &CHAT, &commit));
+    b.apply(&commit);
+    b.fails_with_storage_error("decrypt old round", |mls, tx| mls.decrypt(tx, &CHAT, &message));
+    b.fails_with_storage_error("forget", |mls, tx| mls.forget_previous_round(tx, &CHAT));
+    b.fails_with_storage_error("round", |mls, tx| mls.round(tx, &CHAT));
+    b.fails_with_storage_error("delete", |mls, tx| mls.delete_chat(tx, &CHAT));
+    b.reads(&message, "kept");
+}
+
 /// Declares one `#[test]` per contract test, so they run in parallel and fail separately.
 #[macro_export]
 macro_rules! contract_tests {
@@ -352,7 +412,7 @@ macro_rules! contract_tests {
             rollback_restores_state garbage_changes_nothing wrong_kind_is_rejected
             foreign_message_is_rejected package_works_once_but_last_resort_twice
             existing_chat_is_not_replaced state_survives_reopen delete_removes_keys
-            long_messages_and_padding);
+            long_messages_and_padding database_errors_are_recognized);
     };
     (@each $make:expr; $($name:ident)*) => {
         $(#[test] fn $name() { $crate::contract::$name(&|| Box::new($make)); })*

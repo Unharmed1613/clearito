@@ -14,7 +14,9 @@ fn main() {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let mls: Box<dyn MlsEngine> = match args[0] {
         "mls-rs" => Box::new(MlsRsEngine::new()),
-        _ => Box::new(OpenMlsEngine::new_0020()),
+        "openmls-0011" => Box::new(OpenMlsEngine::new_0011()),
+        "openmls-0020" => Box::new(OpenMlsEngine::new_0020()),
+        other => panic!("unknown library {other}"),
     };
     let mut chat = ChatEngine::open(Path::new(args[1]), &[5; 32], mls).unwrap();
     match args[2..] {

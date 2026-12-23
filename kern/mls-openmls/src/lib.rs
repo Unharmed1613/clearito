@@ -69,6 +69,14 @@ impl OpenMlsEngine {
         MlsGroup::load(&self.provider(tx).storage, &GroupId::from_slice(chat))?.ok_or(MlsError::UnknownChat)
     }
 
+    fn must_not_exist(&self, tx: &Transaction, chat: &ChatId) -> Result<(), MlsError> {
+        match self.load(tx, chat) {
+            Ok(_) => Err(MlsError::Invalid("chat exists".into())),
+            Err(MlsError::UnknownChat) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Checks the readable header first, so that a message of the wrong kind uses up no key.
     fn process(
         &self,
@@ -97,7 +105,10 @@ impl OpenMlsEngine {
                 {
                     MlsError::AlreadyUsed
                 }
-                _ => MlsError::Undecryptable,
+                e => match failed(tx, e) {
+                    MlsError::Invalid(_) => MlsError::Undecryptable,
+                    storage => storage,
+                },
             })
     }
 }
@@ -153,6 +164,18 @@ impl Codec for Cbor {
     }
 }
 
+/// Tells database errors apart from bad input. OpenMLS nests them differently in every error type and
+/// drops some, so this asks SQLite how its last call went. The contract tests let the database fail at
+/// every step of every call.
+fn failed(tx: &Transaction, e: impl Display) -> MlsError {
+    // SAFETY: the handle is valid as long as the borrowed transaction, and only read here.
+    let code = unsafe { rusqlite::ffi::sqlite3_errcode(tx.handle()) };
+    match code {
+        rusqlite::ffi::SQLITE_OK | rusqlite::ffi::SQLITE_ROW | rusqlite::ffi::SQLITE_DONE => invalid(e),
+        code => MlsError::Storage(format!("{e} (SQLite error {code})")),
+    }
+}
+
 fn invalid(e: impl Display) -> MlsError {
     MlsError::Invalid(e.to_string())
 }
@@ -193,7 +216,7 @@ impl MlsEngine for OpenMlsEngine {
 
     fn create_identity(&self, tx: &Transaction, device: &[u8; 16]) -> Result<(), MlsError> {
         let scheme = self.suite.signature_algorithm();
-        let (private, public) = self.crypto.signature_key_gen(scheme).map_err(invalid)?;
+        let (private, public) = self.crypto.signature_key_gen(scheme).map_err(|e| failed(tx, e))?;
         tx.execute(
             "INSERT INTO openmls_identity (id, device, public_key) VALUES (1, ?1, ?2)",
             (device, &public),
@@ -222,7 +245,7 @@ impl MlsEngine for OpenMlsEngine {
                     &keys.signer(&self.crypto),
                     credential.clone(),
                 )
-                .map_err(invalid)?;
+                .map_err(|e| failed(tx, e))?;
             bytes(&bundle.key_package().clone().into())
         };
         (0..count).map(|_| one()).collect()
@@ -234,16 +257,15 @@ impl MlsEngine for OpenMlsEngine {
         chat: &ChatId,
         peer_key_package: &[u8],
     ) -> Result<Vec<u8>, MlsError> {
-        if !matches!(self.load(tx, chat), Err(MlsError::UnknownChat)) {
-            return Err(MlsError::Invalid("chat exists".into()));
-        }
-        let message = MlsMessageIn::tls_deserialize_exact_bytes(peer_key_package).map_err(invalid)?;
+        self.must_not_exist(tx, chat)?;
+        let message =
+            MlsMessageIn::tls_deserialize_exact_bytes(peer_key_package).map_err(|e| failed(tx, e))?;
         let MlsMessageBodyIn::KeyPackage(package) = message.extract() else {
             return Err(MlsError::Invalid("not a key package".into()));
         };
         let package = package
             .validate(&self.crypto, ProtocolVersion::Mls10)
-            .map_err(invalid)?;
+            .map_err(|e| failed(tx, e))?;
         if package.ciphersuite() != self.suite {
             return Err(MlsError::Invalid("other cipher suite".into()));
         }
@@ -260,17 +282,17 @@ impl MlsEngine for OpenMlsEngine {
             .sender_ratchet_configuration(SenderRatchetConfiguration::new(OUT_OF_ORDER, MAX_SKIPPED))
             .set_past_epoch_deletion_policy(PastEpochDeletionPolicy::MaxEpochs(1))
             .build(&provider, &signer, credential)
-            .map_err(invalid)?;
+            .map_err(|e| failed(tx, e))?;
         // Nobody else is in the group yet, so only the welcome has to be sent, not the commit.
         let (_commit, welcome, _info) = group
             .add_members(&provider, &signer, &[package])
-            .map_err(invalid)?;
-        group.merge_pending_commit(&provider).map_err(invalid)?;
+            .map_err(|e| failed(tx, e))?;
+        group.merge_pending_commit(&provider).map_err(|e| failed(tx, e))?;
         bytes(&welcome)
     }
 
     fn join_chat(&self, tx: &Transaction, welcome: &[u8]) -> Result<ChatId, MlsError> {
-        let message = MlsMessageIn::tls_deserialize_exact_bytes(welcome).map_err(invalid)?;
+        let message = MlsMessageIn::tls_deserialize_exact_bytes(welcome).map_err(|e| failed(tx, e))?;
         let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
             return Err(MlsError::Invalid("not a welcome".into()));
         };
@@ -278,8 +300,8 @@ impl MlsEngine for OpenMlsEngine {
             return Err(MlsError::Invalid("other cipher suite".into()));
         }
         let provider = self.provider(tx);
-        let staged =
-            StagedWelcome::new_from_welcome(&provider, &join_config(), welcome, None).map_err(invalid)?;
+        let staged = StagedWelcome::new_from_welcome(&provider, &join_config(), welcome, None)
+            .map_err(|e| failed(tx, e))?;
         let chat: ChatId = staged
             .group_context()
             .group_id()
@@ -289,10 +311,8 @@ impl MlsEngine for OpenMlsEngine {
         if staged.members().count() != 2 {
             return Err(MlsError::Invalid("a chat has two members".into()));
         }
-        if !matches!(self.load(tx, &chat), Err(MlsError::UnknownChat)) {
-            return Err(MlsError::Invalid("chat exists".into()));
-        }
-        staged.into_group(&provider).map_err(invalid)?;
+        self.must_not_exist(tx, &chat)?;
+        staged.into_group(&provider).map_err(|e| failed(tx, e))?;
         Ok(chat)
     }
 
@@ -301,7 +321,7 @@ impl MlsEngine for OpenMlsEngine {
         let (keys, _) = self.identity(tx)?;
         let message = group
             .create_message(&self.provider(tx), &keys.signer(&self.crypto), plaintext)
-            .map_err(invalid)?;
+            .map_err(|e| failed(tx, e))?;
         bytes(&message)
     }
 
@@ -328,9 +348,9 @@ impl MlsEngine for OpenMlsEngine {
                 &keys.signer(&self.crypto),
                 LeafNodeParameters::default(),
             )
-            .map_err(invalid)?;
+            .map_err(|e| failed(tx, e))?;
         let commit = bytes(bundle.commit())?;
-        group.merge_pending_commit(&provider).map_err(invalid)?;
+        group.merge_pending_commit(&provider).map_err(|e| failed(tx, e))?;
         Ok(commit)
     }
 
@@ -357,7 +377,7 @@ impl MlsEngine for OpenMlsEngine {
         }
         group
             .merge_staged_commit(&self.provider(tx), *staged)
-            .map_err(invalid)
+            .map_err(|e| failed(tx, e))
     }
 
     fn forget_previous_round(&self, tx: &Transaction, chat: &ChatId) -> Result<(), MlsError> {
@@ -366,7 +386,7 @@ impl MlsEngine for OpenMlsEngine {
         for keep in [0, 1] {
             group
                 .set_past_epoch_deletion_policy(&provider, PastEpochDeletionPolicy::MaxEpochs(keep))
-                .map_err(invalid)?;
+                .map_err(|e| failed(tx, e))?;
         }
         Ok(())
     }

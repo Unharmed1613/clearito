@@ -23,5 +23,7 @@ Use OpenMLS.
 - The post-quantum suites are a preview feature that follows an IETF draft. Suite numbers may still change, which breaks existing test chats.
 - The audit did not cover the crypto provider and the storage crate.
 - OpenMLS does not export the error for a repeated message. We detect it by its debug text, and a test guards that.
+- OpenMLS drops some database errors. The adapter asks SQLite for its last result, and the contract tests let the database fail throughout every call.
+- With either library, a message becomes unreadable if a later packet of the same sender overtakes it across a renewal. Before stage 4 the order has to be guaranteed, or more previous rounds kept.
 - The interface stays, so the library can still be replaced.
 - The choice between 0x0020 and 0x0011 is separate and open. It affects packet sizes more than speed.

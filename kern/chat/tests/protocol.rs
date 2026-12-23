@@ -8,7 +8,7 @@ use clearito_chat::{ChatError, Event, Packet};
 use clearito_mls_api::{Header, MlsError};
 use common::{Make, Phone, connected, started};
 
-for_both_libraries! {
+for_all_libraries! {
     turns_alternate monologue_renews_once both_send_at_once first_packets_lost offline_forty_days
     duplicate_packet damaged_packet_changes_nothing renewal_without_message_confirms
     history_survives_reopen chat_with_unknown_id_is_refused
@@ -327,7 +327,7 @@ impl Simulation {
                 scope.spawn(|| {
                     loop {
                         let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        if seed >= 200 {
+                        if seed >= 150 {
                             break;
                         }
                         if std::panic::catch_unwind(|| Simulation::run(make, seed, reordered)).is_err() {

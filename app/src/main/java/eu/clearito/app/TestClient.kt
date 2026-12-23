@@ -118,7 +118,11 @@ class TestClient private constructor(private val context: Context) {
                         is Event.Message, Event.Duplicate -> Unit
                     }
                 }
-            } catch (e: KernException) {
+            } catch (e: KernException.Temporary) {
+                // The database did not work. The packet stays on the server, and so does its order.
+                error = e.message
+                break
+            } catch (e: KernException.Failed) {
                 error = e.message
             }
             // Only now, after the core has stored the message. An unreadable one would stay unreadable.

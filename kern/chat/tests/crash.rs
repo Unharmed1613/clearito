@@ -9,7 +9,7 @@ use std::process::Command;
 use clearito_chat::{ChatEngine, Event, Packet};
 use common::{KEY, Make, Phone, connected};
 
-for_both_libraries! { crash_while_receiving crash_while_sending crash_while_joining }
+for_all_libraries! { crash_while_receiving crash_while_sending crash_while_joining }
 
 const POINTS: [&str; 4] = [
     "after_mls",
