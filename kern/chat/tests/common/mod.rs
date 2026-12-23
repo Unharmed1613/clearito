@@ -26,13 +26,20 @@ impl Phone {
     }
 
     pub fn texts(&self, chat: &ChatId) -> Vec<String> {
-        self.chat.history(chat).unwrap().into_iter().map(|m| m.text).collect()
+        self.chat
+            .history(chat)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.text)
+            .collect()
     }
 
     /// Receives a packet that must contain this new, readable message.
     pub fn reads(&mut self, packet: &[u8], text: &str) -> Vec<Event> {
         let events = self.chat.receive(packet).unwrap();
-        let found = events.iter().any(|e| matches!(e, Event::Message { text: t, .. } if t == text));
+        let found = events
+            .iter()
+            .any(|e| matches!(e, Event::Message { text: t, .. } if t == text));
         assert!(found, "{text:?} not in {events:?}");
         events
     }

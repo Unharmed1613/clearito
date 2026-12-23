@@ -55,12 +55,16 @@ impl Buffer {
 
     pub fn load_chat(&self, tx: &Transaction, chat: &ChatId) -> Result<(), MlsError> {
         let state: Option<Vec<u8>> = tx
-            .query_row("SELECT state FROM mlsrs_group WHERE chat = ?1", [chat], |r| r.get(0))
+            .query_row("SELECT state FROM mlsrs_group WHERE chat = ?1", [chat], |r| {
+                r.get(0)
+            })
             .optional()?;
         let state = Zeroizing::new(state.ok_or(MlsError::UnknownChat)?);
         let epochs = tx
             .prepare("SELECT epoch, data FROM mlsrs_epoch WHERE chat = ?1")?
-            .query_map([chat], |r| Ok((r.get::<_, i64>(0)? as u64, Zeroizing::new(r.get(1)?))))?
+            .query_map([chat], |r| {
+                Ok((r.get::<_, i64>(0)? as u64, Zeroizing::new(r.get(1)?)))
+            })?
             .collect::<Result<_, _>>()?;
         self.data().groups.insert(chat.to_vec(), Group { state, epochs });
         Ok(())
@@ -68,7 +72,9 @@ impl Buffer {
 
     pub fn load_package(&self, tx: &Transaction, id: &[u8]) -> Result<(), MlsError> {
         let data: Option<Vec<u8>> = tx
-            .query_row("SELECT data FROM mlsrs_key_package WHERE id = ?1", [id], |r| r.get(0))
+            .query_row("SELECT data FROM mlsrs_key_package WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
             .optional()?;
         if let Some(data) = data.map(Zeroizing::new) {
             let package = KeyPackageData::mls_decode(&mut data.as_slice())
@@ -108,7 +114,10 @@ impl Buffer {
             )?;
         }
         for id in &data.used_packages {
-            tx.execute("DELETE FROM mlsrs_key_package WHERE id = ?1 AND last_resort = 0", [id])?;
+            tx.execute(
+                "DELETE FROM mlsrs_key_package WHERE id = ?1 AND last_resort = 0",
+                [id],
+            )?;
         }
         Ok(())
     }
@@ -122,7 +131,11 @@ impl GroupStateStorage for Buffer {
     }
 
     fn epoch(&self, group_id: &[u8], epoch_id: u64) -> Result<Option<Bytes>, Infallible> {
-        Ok(self.data().groups.get(group_id).and_then(|g| g.epochs.get(&epoch_id).cloned()))
+        Ok(self
+            .data()
+            .groups
+            .get(group_id)
+            .and_then(|g| g.epochs.get(&epoch_id).cloned()))
     }
 
     fn write(
@@ -134,13 +147,19 @@ impl GroupStateStorage for Buffer {
         let mut data = self.data();
         let group = data.groups.entry(state.id).or_default();
         group.state = state.data;
-        group.epochs.extend(inserts.into_iter().chain(updates).map(|e| (e.id, e.data)));
+        group
+            .epochs
+            .extend(inserts.into_iter().chain(updates).map(|e| (e.id, e.data)));
         Ok(())
     }
 
     fn max_epoch_id(&self, group_id: &[u8]) -> Result<Option<u64>, Infallible> {
         let data = self.data();
-        Ok(data.groups.get(group_id).and_then(|g| g.epochs.last_key_value()).map(|(id, _)| *id))
+        Ok(data
+            .groups
+            .get(group_id)
+            .and_then(|g| g.epochs.last_key_value())
+            .map(|(id, _)| *id))
     }
 }
 

@@ -11,7 +11,12 @@ use common::{KEY, Make, Phone, connected};
 
 for_both_libraries! { crash_while_receiving crash_while_sending crash_while_joining }
 
-const POINTS: [&str; 4] = ["after_mls", "after_message_insert", "before_commit", "after_commit"];
+const POINTS: [&str; 4] = [
+    "after_mls",
+    "after_message_insert",
+    "before_commit",
+    "after_commit",
+];
 
 /// Runs one step on the phone's database in a process that dies at `point`.
 fn crash(phone: &mut Phone, make: Make, point: &str, step: &[&Path]) {
@@ -27,7 +32,11 @@ fn crash(phone: &mut Phone, make: Make, point: &str, step: &[&Path]) {
         .status()
         .unwrap();
     assert!(!status.success(), "did not crash at {point}");
-    assert_eq!(status.code(), None, "ended by an error instead of the crash point {point}");
+    assert_eq!(
+        status.code(),
+        None,
+        "ended by an error instead of the crash point {point}"
+    );
     phone.chat = ChatEngine::open(&path, &KEY, make()).unwrap();
 }
 

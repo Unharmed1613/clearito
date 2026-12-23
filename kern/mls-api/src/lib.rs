@@ -61,11 +61,19 @@ pub trait MlsEngine: Send + Sync {
     fn name(&self) -> &'static str;
     fn migrate(&self, db: &mut Connection) -> Result<(), MlsError>;
     fn create_identity(&self, tx: &Transaction, device: &[u8; 16]) -> Result<(), MlsError>;
-    fn key_packages(&self, tx: &Transaction, count: usize, last_resort: bool)
-    -> Result<Vec<Vec<u8>>, MlsError>;
+    fn key_packages(
+        &self,
+        tx: &Transaction,
+        count: usize,
+        last_resort: bool,
+    ) -> Result<Vec<Vec<u8>>, MlsError>;
     /// Returns the welcome for the other device.
-    fn start_chat(&self, tx: &Transaction, chat: &ChatId, peer_key_package: &[u8])
-    -> Result<Vec<u8>, MlsError>;
+    fn start_chat(
+        &self,
+        tx: &Transaction,
+        chat: &ChatId,
+        peer_key_package: &[u8],
+    ) -> Result<Vec<u8>, MlsError>;
     fn join_chat(&self, tx: &Transaction, welcome: &[u8]) -> Result<ChatId, MlsError>;
     fn encrypt(&self, tx: &Transaction, chat: &ChatId, plaintext: &[u8]) -> Result<Vec<u8>, MlsError>;
     fn decrypt(&self, tx: &Transaction, chat: &ChatId, message: &[u8]) -> Result<Decrypted, MlsError>;

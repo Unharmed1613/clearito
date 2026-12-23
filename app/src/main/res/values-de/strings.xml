@@ -1,0 +1,13 @@
+<resources>
+    <string name="not_secure">Testversion, nicht sicher</string>
+    <string name="own_device">Dieses Gerät: %1$s</string>
+    <string name="other_device">Anderes Gerät</string>
+    <string name="publish">Schlüssel hinterlegen</string>
+    <string name="start">Chat beginnen</string>
+    <string name="fetch">Abholen</string>
+    <string name="measure">Messen</string>
+    <string name="offline">Offline</string>
+    <string name="round">Runde %1$s</string>
+    <string name="message">Nachricht</string>
+    <string name="send">Senden</string>
+</resources>

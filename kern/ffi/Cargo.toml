@@ -9,6 +9,18 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib", "lib"]
 
+[features]
+default = ["openmls", "mls-rs"]
+openmls = ["dep:clearito-mls-openmls"]
+mls-rs = ["dep:clearito-mls-rs-engine"]
+
 [dependencies]
 clearito-chat.workspace = true
+clearito-measure.workspace = true
+clearito-mls-api.workspace = true
+clearito-mls-openmls = { workspace = true, optional = true }
+clearito-mls-rs-engine = { workspace = true, optional = true }
 uniffi.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

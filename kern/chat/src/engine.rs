@@ -67,12 +67,21 @@ pub struct StoredMessage {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    Joined { chat: ChatId },
-    Message { chat: ChatId, id: [u8; 16], text: String },
+    Joined {
+        chat: ChatId,
+    },
+    Message {
+        chat: ChatId,
+        id: [u8; 16],
+        text: String,
+    },
     /// The message in this packet had already arrived.
     Duplicate,
     /// The other device is behind and needs this packet right away.
-    SendNow { chat: ChatId, packet: Vec<u8> },
+    SendNow {
+        chat: ChatId,
+        packet: Vec<u8>,
+    },
 }
 
 /// The rules for renewing keys, per chat:
@@ -157,7 +166,14 @@ impl State {
 
     fn packet(&self, chat: &ChatId, message: Option<Vec<u8>>) -> Vec<u8> {
         let (welcome, renewal) = (self.pending_welcome.clone(), self.pending_renewal.clone());
-        Packet { version: packet::VERSION, chat: *chat, welcome, renewal, message }.encode()
+        Packet {
+            version: packet::VERSION,
+            chat: *chat,
+            welcome,
+            renewal,
+            message,
+        }
+        .encode()
     }
 }
 
@@ -200,7 +216,10 @@ impl ChatEngine {
             None => {
                 let device = random_id();
                 let tx = write(&mut db)?;
-                tx.execute("INSERT INTO device (id, device, library) VALUES (1, ?1, ?2)", (device, mls.name()))?;
+                tx.execute(
+                    "INSERT INTO device (id, device, library) VALUES (1, ?1, ?2)",
+                    (device, mls.name()),
+                )?;
                 mls.create_identity(&tx, &device)?;
                 tx.commit()?;
                 device
@@ -224,7 +243,10 @@ impl ChatEngine {
         let chat = random_id();
         let tx = write(&mut self.db)?;
         let welcome = self.mls.start_chat(&tx, &chat, peer_key_package)?;
-        tx.execute("INSERT INTO chats (chat, may_renew, pending_welcome) VALUES (?1, 1, ?2)", (chat, welcome))?;
+        tx.execute(
+            "INSERT INTO chats (chat, may_renew, pending_welcome) VALUES (?1, 1, ?2)",
+            (chat, welcome),
+        )?;
         tx.commit()?;
         Ok(chat)
     }
@@ -241,7 +263,10 @@ impl ChatEngine {
         let id = random_id();
         let message = self.mls.encrypt(&tx, chat, &[&id, text.as_bytes()].concat())?;
         crash_point("after_mls");
-        tx.execute("INSERT INTO messages (chat, id, mine, text) VALUES (?1, ?2, 1, ?3)", (chat, id, text))?;
+        tx.execute(
+            "INSERT INTO messages (chat, id, mine, text) VALUES (?1, ?2, 1, ?3)",
+            (chat, id, text),
+        )?;
         crash_point("after_message_insert");
         crash_point("before_commit");
         tx.commit()?;
@@ -251,7 +276,13 @@ impl ChatEngine {
 
     /// Processes a packet completely or, after an error, not at all.
     pub fn receive(&mut self, packet: &[u8]) -> Result<Vec<Event>, ChatError> {
-        let Packet { chat, welcome, renewal, message, .. } = Packet::decode(packet)?;
+        let Packet {
+            chat,
+            welcome,
+            renewal,
+            message,
+            ..
+        } = Packet::decode(packet)?;
         let tx = write(&mut self.db)?;
         let mls = &*self.mls;
         let mut events = Vec::new();
@@ -300,7 +331,10 @@ impl ChatEngine {
                         state.pending_renewal = None;
                         mls.forget_previous_round(&tx, &chat)?;
                     } else {
-                        events.push(Event::SendNow { chat, packet: state.packet(&chat, None) });
+                        events.push(Event::SendNow {
+                            chat,
+                            packet: state.packet(&chat, None),
+                        });
                     }
                 }
             }
@@ -314,10 +348,16 @@ impl ChatEngine {
     }
 
     pub fn history(&self, chat: &ChatId) -> Result<Vec<StoredMessage>, ChatError> {
-        let mut query =
-            self.db.prepare("SELECT id, mine, text FROM messages WHERE chat = ?1 ORDER BY position")?;
-        let rows = query
-            .query_map([chat], |r| Ok(StoredMessage { id: r.get(0)?, mine: r.get(1)?, text: r.get(2)? }))?;
+        let mut query = self
+            .db
+            .prepare("SELECT id, mine, text FROM messages WHERE chat = ?1 ORDER BY position")?;
+        let rows = query.query_map([chat], |r| {
+            Ok(StoredMessage {
+                id: r.get(0)?,
+                mine: r.get(1)?,
+                text: r.get(2)?,
+            })
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -347,5 +387,9 @@ fn store(tx: &Connection, chat: &ChatId, plaintext: &[u8]) -> Result<Event, Chat
     if new == 0 {
         return Ok(Event::Duplicate);
     }
-    Ok(Event::Message { chat: *chat, id: *id, text: text.to_owned() })
+    Ok(Event::Message {
+        chat: *chat,
+        id: *id,
+        text: text.to_owned(),
+    })
 }

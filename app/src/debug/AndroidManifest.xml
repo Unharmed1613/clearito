@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application android:networkSecurityConfig="@xml/network_security_config">
+        <!-- Only adb holds the DUMP permission, other apps cannot call this. -->
+        <provider
+            android:name=".TestCommands"
+            android:authorities="${applicationId}.test"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

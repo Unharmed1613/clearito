@@ -1,0 +1,23 @@
+[package]
+name = "clearito-measure"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+clearito-chat.workspace = true
+clearito-mls-api.workspace = true
+clearito-mls-openmls = { workspace = true, optional = true }
+clearito-mls-rs-engine = { workspace = true, optional = true }
+rusqlite.workspace = true
+tempfile = { workspace = true, optional = true }
+
+[features]
+cli = ["dep:clearito-mls-openmls", "dep:clearito-mls-rs-engine", "dep:tempfile"]
+
+[[bin]]
+name = "measure"
+path = "src/main.rs"
+required-features = ["cli"]

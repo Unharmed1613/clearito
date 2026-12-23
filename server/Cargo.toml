@@ -1,0 +1,23 @@
+[package]
+name = "clearito-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+workspace = "../kern"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+base64.workspace = true
+clearito-chat.workspace = true
+clearito-mls-api.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+
+[dev-dependencies]
+clearito-mls-openmls.workspace = true
+clearito-mls-rs-engine.workspace = true
+tempfile.workspace = true
+ureq = { version = "3", default-features = false, features = ["json"] }

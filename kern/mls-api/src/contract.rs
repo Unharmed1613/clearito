@@ -42,11 +42,14 @@ impl Peer {
     }
 
     pub fn package(&mut self, last_resort: bool) -> Vec<u8> {
-        self.tx(|mls, tx| mls.key_packages(tx, 1, last_resort)).unwrap().remove(0)
+        self.tx(|mls, tx| mls.key_packages(tx, 1, last_resort))
+            .unwrap()
+            .remove(0)
     }
 
     pub fn encrypt(&mut self, text: &str) -> Vec<u8> {
-        self.tx(|mls, tx| mls.encrypt(tx, &CHAT, text.as_bytes())).unwrap()
+        self.tx(|mls, tx| mls.encrypt(tx, &CHAT, text.as_bytes()))
+            .unwrap()
     }
 
     pub fn decrypt(&mut self, message: &[u8]) -> Result<Decrypted, MlsError> {
@@ -103,7 +106,10 @@ pub fn replay_is_rejected(make: Make) {
     let m = a.encrypt("once");
     b.reads(&m, "once");
     let again = b.decrypt(&m);
-    assert!(matches!(again, Err(MlsError::AlreadyUsed | MlsError::Undecryptable)), "{again:?}");
+    assert!(
+        matches!(again, Err(MlsError::AlreadyUsed | MlsError::Undecryptable)),
+        "{again:?}"
+    );
     let next = a.encrypt("next");
     b.reads(&next, "next");
 }
@@ -116,7 +122,13 @@ pub fn renewal_moves_both_sides(make: Make) {
     b.apply(&commit);
     assert_eq!(b.round(), before + 1);
     let m = a.encrypt("new round");
-    assert_eq!(b.decrypt(&m).unwrap(), Decrypted { plaintext: b"new round".to_vec(), round: before + 1 });
+    assert_eq!(
+        b.decrypt(&m).unwrap(),
+        Decrypted {
+            plaintext: b"new round".to_vec(),
+            round: before + 1
+        }
+    );
     let m = b.encrypt("me too");
     a.reads(&m, "me too");
     let commit = b.renew();
@@ -129,7 +141,13 @@ pub fn previous_round_readable_until_forgotten(make: Make) {
     let old = a.round();
     let (m1, m2) = (b.encrypt("old 1"), b.encrypt("old 2"));
     a.renew();
-    assert_eq!(a.decrypt(&m1).unwrap(), Decrypted { plaintext: b"old 1".to_vec(), round: old });
+    assert_eq!(
+        a.decrypt(&m1).unwrap(),
+        Decrypted {
+            plaintext: b"old 1".to_vec(),
+            round: old
+        }
+    );
     a.tx(|mls, tx| mls.forget_previous_round(tx, &CHAT)).unwrap();
     assert_eq!(a.decrypt(&m2), Err(MlsError::Undecryptable));
 
@@ -139,6 +157,15 @@ pub fn previous_round_readable_until_forgotten(make: Make) {
     let m = b.encrypt("kept");
     a.renew();
     a.reads(&m, "kept");
+}
+
+pub fn joined_side_keeps_the_previous_round_too(make: Make) {
+    let (mut a, mut b) = pair(make);
+    let (m1, m2) = (a.encrypt("old 1"), a.encrypt("old 2"));
+    b.renew();
+    b.reads(&m1, "old 1");
+    b.tx(|mls, tx| mls.forget_previous_round(tx, &CHAT)).unwrap();
+    assert_eq!(b.decrypt(&m2), Err(MlsError::Undecryptable));
 }
 
 pub fn only_one_previous_round_is_kept(make: Make) {
@@ -183,9 +210,18 @@ pub fn garbage_changes_nothing(make: Make) {
     }));
     for (i, m) in bad.iter().enumerate() {
         assert!(b.decrypt(m).is_err(), "variant {i}");
-        assert!(b.tx(|mls, tx| mls.apply_renewal(tx, &CHAT, m)).is_err(), "commit variant {i}");
-        assert!(b.tx(|mls, tx| mls.join_chat(tx, m)).is_err(), "welcome variant {i}");
-        assert!(b.tx(|mls, tx| mls.start_chat(tx, &[8; 16], m)).is_err(), "package variant {i}");
+        assert!(
+            b.tx(|mls, tx| mls.apply_renewal(tx, &CHAT, m)).is_err(),
+            "commit variant {i}"
+        );
+        assert!(
+            b.tx(|mls, tx| mls.join_chat(tx, m)).is_err(),
+            "welcome variant {i}"
+        );
+        assert!(
+            b.tx(|mls, tx| mls.start_chat(tx, &[8; 16], m)).is_err(),
+            "package variant {i}"
+        );
     }
     b.reads(&real, "real");
 
@@ -193,7 +229,10 @@ pub fn garbage_changes_nothing(make: Make) {
     for i in (0..commit.len()).step_by(50) {
         let mut m = commit.clone();
         m[i] ^= 0x55;
-        assert!(b.tx(|mls, tx| mls.apply_renewal(tx, &CHAT, &m)).is_err(), "damaged commit {i}");
+        assert!(
+            b.tx(|mls, tx| mls.apply_renewal(tx, &CHAT, &m)).is_err(),
+            "damaged commit {i}"
+        );
     }
     b.apply(&commit);
     let m = a.encrypt("still fine");
@@ -233,10 +272,17 @@ pub fn package_works_once_but_last_resort_twice(make: Make) {
             let mut a = Peer::new(make, 1);
             let welcome = a.tx(|mls, tx| mls.start_chat(tx, &chat, &package)).unwrap();
             let joined = b.tx(|mls, tx| mls.join_chat(tx, &welcome));
-            assert_eq!(joined.is_ok(), works, "last resort {last_resort}, use {i}: {joined:?}");
+            assert_eq!(
+                joined.is_ok(),
+                works,
+                "last resort {last_resort}, use {i}: {joined:?}"
+            );
             if works {
                 let m = a.tx(|mls, tx| mls.encrypt(tx, &chat, b"hi")).unwrap();
-                assert_eq!(b.tx(|mls, tx| mls.decrypt(tx, &chat, &m)).unwrap().plaintext, b"hi");
+                assert_eq!(
+                    b.tx(|mls, tx| mls.decrypt(tx, &chat, &m)).unwrap().plaintext,
+                    b"hi"
+                );
             }
         }
     }
@@ -273,7 +319,10 @@ pub fn delete_removes_keys(make: Make) {
     b.tx(|mls, tx| mls.delete_chat(tx, &CHAT)).unwrap();
     assert_eq!(b.decrypt(&m), Err(MlsError::UnknownChat));
     assert_eq!(b.tx(|mls, tx| mls.round(tx, &CHAT)), Err(MlsError::UnknownChat));
-    assert_eq!(b.tx(|mls, tx| mls.encrypt(tx, &CHAT, b"x")), Err(MlsError::UnknownChat));
+    assert_eq!(
+        b.tx(|mls, tx| mls.encrypt(tx, &CHAT, b"x")),
+        Err(MlsError::UnknownChat)
+    );
     assert_eq!(b.tx(|mls, tx| mls.renew(tx, &CHAT)), Err(MlsError::UnknownChat));
 }
 
@@ -282,8 +331,14 @@ pub fn long_messages_and_padding(make: Make) {
     let long = "ä".repeat(4000);
     let m = a.encrypt(&long);
     b.reads(&m, &long);
-    let lengths: Vec<_> = ["", "a", "a longer text"].iter().map(|t| a.encrypt(t).len()).collect();
-    assert!(lengths.iter().all(|l| *l == lengths[0]), "length reveals the text: {lengths:?}");
+    let lengths: Vec<_> = ["", "a", "a longer text"]
+        .iter()
+        .map(|t| a.encrypt(t).len())
+        .collect();
+    assert!(
+        lengths.iter().all(|l| *l == lengths[0]),
+        "length reveals the text: {lengths:?}"
+    );
 }
 
 /// Declares one `#[test]` per contract test, so they run in parallel and fail separately.
@@ -293,6 +348,7 @@ macro_rules! contract_tests {
         $crate::contract_tests!(@each $make;
             both_directions out_of_order replay_is_rejected renewal_moves_both_sides
             previous_round_readable_until_forgotten only_one_previous_round_is_kept
+            joined_side_keeps_the_previous_round_too
             rollback_restores_state garbage_changes_nothing wrong_kind_is_rejected
             foreign_message_is_rejected package_works_once_but_last_resort_twice
             existing_chat_is_not_replaced state_survives_reopen delete_removes_keys

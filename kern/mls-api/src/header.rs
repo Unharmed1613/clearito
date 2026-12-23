@@ -29,7 +29,11 @@ impl Header {
             3 => ContentType::Commit,
             _ => return None,
         };
-        Some(Header { group_id: group_id.to_vec(), round: u64::from_be_bytes(*round), content })
+        Some(Header {
+            group_id: group_id.to_vec(),
+            round: u64::from_be_bytes(*round),
+            content,
+        })
     }
 }
 
@@ -43,7 +47,9 @@ fn split_vector(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
         _ => return None,
     };
     let (prefix, rest) = bytes.split_at_checked(size)?;
-    let len = prefix[1..].iter().fold(usize::from(first & 0x3f), |n, b| (n << 8) | usize::from(*b));
+    let len = prefix[1..]
+        .iter()
+        .fold(usize::from(first & 0x3f), |n, b| (n << 8) | usize::from(*b));
     rest.split_at_checked(len)
 }
 
@@ -56,7 +62,11 @@ mod tests {
         let mut m = vec![0, 1, 0, 2, 3, 7, 8, 9];
         m.extend(513u64.to_be_bytes());
         m.push(3);
-        let header = Header { group_id: vec![7, 8, 9], round: 513, content: ContentType::Commit };
+        let header = Header {
+            group_id: vec![7, 8, 9],
+            round: 513,
+            content: ContentType::Commit,
+        };
         assert_eq!(Header::parse(&m), Some(header));
         for len in 0..m.len() {
             assert_eq!(Header::parse(&m[..len]), None, "cut to {len}");

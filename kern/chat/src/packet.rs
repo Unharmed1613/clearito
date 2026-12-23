@@ -42,7 +42,11 @@ impl Packet {
         out.extend(self.chat);
         for part in [&self.welcome, &self.renewal, &self.message] {
             let part = part.as_deref().unwrap_or_default();
-            out.extend(u32::try_from(part.len()).expect("parts are far below 4 GB").to_be_bytes());
+            out.extend(
+                u32::try_from(part.len())
+                    .expect("parts are far below 4 GB")
+                    .to_be_bytes(),
+            );
             out.extend(part);
         }
         out
@@ -65,7 +69,13 @@ impl Packet {
         if !rest.is_empty() {
             return Err(PacketError::Malformed);
         }
-        Ok(Packet { version, chat: *chat, welcome, renewal, message })
+        Ok(Packet {
+            version,
+            chat: *chat,
+            welcome,
+            renewal,
+            message,
+        })
     }
 }
 
@@ -77,20 +87,42 @@ mod tests {
     fn survives_encoding() {
         for n in 0..8u8 {
             let part = |bit: u8| (n & bit != 0).then(|| vec![bit; 300]);
-            let p = Packet { version: 1, chat: [n; 16], welcome: part(1), renewal: part(2), message: part(4) };
+            let p = Packet {
+                version: 1,
+                chat: [n; 16],
+                welcome: part(1),
+                renewal: part(2),
+                message: part(4),
+            };
             assert_eq!(Packet::decode(&p.encode()), Ok(p));
         }
     }
 
     #[test]
     fn rejects_damage() {
-        let p = Packet { version: 1, chat: [3; 16], welcome: None, renewal: None, message: Some(vec![1; 9]) };
+        let p = Packet {
+            version: 1,
+            chat: [3; 16],
+            welcome: None,
+            renewal: None,
+            message: Some(vec![1; 9]),
+        };
         let good = p.encode();
         for len in 0..good.len() {
-            assert_eq!(Packet::decode(&good[..len]), Err(PacketError::Malformed), "cut to {len}");
+            assert_eq!(
+                Packet::decode(&good[..len]),
+                Err(PacketError::Malformed),
+                "cut to {len}"
+            );
         }
-        assert_eq!(Packet::decode(&[&good[..], &[0]].concat()), Err(PacketError::Malformed));
-        assert_eq!(Packet::decode(&[&[2], &good[1..]].concat()), Err(PacketError::UnknownVersion(2)));
+        assert_eq!(
+            Packet::decode(&[&good[..], &[0]].concat()),
+            Err(PacketError::Malformed)
+        );
+        assert_eq!(
+            Packet::decode(&[&[2], &good[1..]].concat()),
+            Err(PacketError::UnknownVersion(2))
+        );
         let huge = [&good[..17], &[0xff; 4]].concat();
         assert_eq!(Packet::decode(&huge), Err(PacketError::Malformed));
     }

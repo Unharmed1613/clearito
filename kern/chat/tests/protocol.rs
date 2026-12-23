@@ -17,7 +17,8 @@ for_both_libraries! {
 
 fn may_renew(phone: &Phone) -> bool {
     let db = clearito_chat::db::open(&phone.path(), &common::KEY).unwrap();
-    db.query_row("SELECT may_renew FROM chats", [], |r| r.get(0)).unwrap()
+    db.query_row("SELECT may_renew FROM chats", [], |r| r.get(0))
+        .unwrap()
 }
 
 fn send_now(events: &[Event]) -> Option<Vec<u8>> {
@@ -31,7 +32,11 @@ fn turns_alternate(make: Make) {
     let (mut a, mut b, id) = connected(make);
     let mut round = a.chat.round(&id).unwrap();
     for i in 0..10 {
-        let (from, to) = if i % 2 == 0 { (&mut a, &mut b) } else { (&mut b, &mut a) };
+        let (from, to) = if i % 2 == 0 {
+            (&mut a, &mut b)
+        } else {
+            (&mut b, &mut a)
+        };
         for part in 0..2 {
             let text = format!("{i}.{part}");
             let p = from.chat.send(&id, &text).unwrap();
@@ -50,7 +55,10 @@ fn monologue_renews_once(make: Make) {
     let before = a.chat.round(&id).unwrap();
     for i in 0..20 {
         let p = a.chat.send(&id, &i.to_string()).unwrap();
-        assert!(Packet::decode(&p).unwrap().renewal.is_some(), "unconfirmed renewal is attached");
+        assert!(
+            Packet::decode(&p).unwrap().renewal.is_some(),
+            "unconfirmed renewal is attached"
+        );
         b.reads(&p, &i.to_string());
     }
     assert_eq!(a.chat.round(&id).unwrap(), before + 1);
@@ -91,7 +99,10 @@ fn offline_forty_days(make: Make) {
     }
     assert!(a.chat.round(&id).unwrap() > b.chat.round(&id).unwrap());
 
-    let late = [b.chat.send(&id, "back 1").unwrap(), b.chat.send(&id, "back 2").unwrap()];
+    let late = [
+        b.chat.send(&id, "back 1").unwrap(),
+        b.chat.send(&id, "back 2").unwrap(),
+    ];
     let events = a.reads(&late[0], "back 1");
     a.reads(&late[1], "back 2");
     let again = send_now(&events).expect("a repeats the renewal");
@@ -124,10 +135,22 @@ fn damaged_packet_changes_nothing(make: Make) {
     let before = b.chat.round(&id).unwrap();
     // The renewal is fine but the message is not: neither may take effect.
     let mut damaged = packet.clone();
-    damaged.message.as_mut().unwrap().last_mut().map(|x| *x ^= 1);
+    damaged
+        .message
+        .as_mut()
+        .unwrap()
+        .last_mut()
+        .into_iter()
+        .for_each(|x| *x ^= 1);
     assert!(b.chat.receive(&damaged.encode()).is_err());
     let mut damaged = packet.clone();
-    damaged.renewal.as_mut().unwrap().last_mut().map(|x| *x ^= 1);
+    damaged
+        .renewal
+        .as_mut()
+        .unwrap()
+        .last_mut()
+        .into_iter()
+        .for_each(|x| *x ^= 1);
     assert!(b.chat.receive(&damaged.encode()).is_err());
     assert!(b.chat.receive(&good[..good.len() - 1]).is_err());
     assert!(b.chat.receive(&[]).is_err());
@@ -142,7 +165,10 @@ fn renewal_without_message_confirms(make: Make) {
     let p = b.chat.send(&id, "2").unwrap();
     // Only b's renewal gets through, as it does in a SendNow packet. It builds on a's renewal,
     // so a knows that b has applied that one.
-    let only = Packet { message: None, ..Packet::decode(&p).unwrap() };
+    let only = Packet {
+        message: None,
+        ..Packet::decode(&p).unwrap()
+    };
     a.chat.receive(&only.encode()).unwrap();
     let before = a.chat.round(&id).unwrap();
     let p = a.chat.send(&id, "3").unwrap();
@@ -168,10 +194,26 @@ fn chat_with_unknown_id_is_refused(make: Make) {
     assert!(matches!(a.chat.send(&[1; 16], "x"), Err(ChatError::UnknownChat)));
     assert!(matches!(a.chat.round(&[1; 16]), Err(ChatError::UnknownChat)));
     let p = Packet::decode(&a.chat.send(&id, "x").unwrap()).unwrap();
-    let without_welcome = Packet { welcome: None, ..p.clone() };
-    assert!(matches!(b.chat.receive(&without_welcome.encode()), Err(ChatError::UnknownChat)));
+    let without_welcome = Packet {
+        welcome: None,
+        ..p.clone()
+    };
+    assert!(matches!(
+        b.chat.receive(&without_welcome.encode()),
+        Err(ChatError::UnknownChat)
+    ));
     // The readable chat id has to match the one inside the welcome.
-    assert!(b.chat.receive(&Packet { chat: [1; 16], ..p.clone() }.encode()).is_err());
+    assert!(
+        b.chat
+            .receive(
+                &Packet {
+                    chat: [1; 16],
+                    ..p.clone()
+                }
+                .encode()
+            )
+            .is_err()
+    );
     b.reads(&p.encode(), "x");
 }
 
@@ -225,8 +267,12 @@ impl Simulation {
 
     fn run(make: Make, seed: u64, reordered: bool) {
         let (a, b, id) = started(make);
-        let mut sim =
-            Simulation { phones: [a, b], queues: Default::default(), delivered: Default::default(), id };
+        let mut sim = Simulation {
+            phones: [a, b],
+            queues: Default::default(),
+            delivered: Default::default(),
+            id,
+        };
         let mut rng = Rng(seed);
         for step in 0..100 {
             let who = rng.below(2) as usize;
@@ -240,7 +286,11 @@ impl Simulation {
                     }
                 }
             } else {
-                let window = if reordered { sim.queues[who].len().min(5) } else { 1 };
+                let window = if reordered {
+                    sim.queues[who].len().min(5)
+                } else {
+                    1
+                };
                 let index = rng.below(window.max(1) as u64) as usize;
                 if let Some(packet) = sim.queues[who].remove(index) {
                     sim.deliver(who, &packet, reordered);

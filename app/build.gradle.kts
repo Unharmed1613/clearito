@@ -15,6 +15,9 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
+        // The Rust core exists only for these.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
     signingConfigs {
@@ -32,7 +35,15 @@ android {
             // Own package id, so the debug build installs next to a store version.
             applicationIdSuffix = ".debug"
         }
+        // A second participant on the same emulator. Only for stage 1.
+        create("debug2") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".debug2"
+            manifestPlaceholders["appLabel"] = "dev clearito 2"
+        }
     }
+
+    sourceSets { named("debug2") { setRoot("src/debug") } }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

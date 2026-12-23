@@ -1,3 +1,14 @@
 <resources>
     <string name="app_name" translatable="false">clearito</string>
+    <string name="not_secure">Test version, not secure</string>
+    <string name="own_device">This device: %1$s</string>
+    <string name="other_device">Other device</string>
+    <string name="publish">Publish keys</string>
+    <string name="start">Start chat</string>
+    <string name="fetch">Fetch</string>
+    <string name="measure">Measure</string>
+    <string name="offline">Offline</string>
+    <string name="round">Round %1$s</string>
+    <string name="message">Message</string>
+    <string name="send">Send</string>
 </resources>
