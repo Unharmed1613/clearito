@@ -9,7 +9,8 @@ use ed25519_dalek::{Signature, VerifyingKey};
 for_all_suites! {
     prepare_twice_replaces_keys prepare_is_refused_when_active recovery_keeps_the_account_id
     state_and_name_survive_reopen login_signature_verifies history_stays_readable_when_replaced
-    both_sides_know_each_other nothing_works_without_an_account record_travels_with_the_welcome
+    both_sides_know_each_other nothing_works_without_an_account last_resort_is_due_every_week
+    findable_answer_is_remembered record_travels_with_the_welcome
 }
 
 fn blank(make: Make) -> (tempfile::TempDir, ChatEngine) {
@@ -131,4 +132,34 @@ fn record_travels_with_the_welcome(make: Make) {
     };
     assert!(b.chat.receive(&forged.encode()).is_err());
     b.reads(&packet.encode(), "1");
+}
+
+fn last_resort_is_due_every_week(make: Make) {
+    const WEEK: i64 = 7 * 86_400;
+    let now = 1_800_000_000;
+    let (_dir, mut chat) = blank(make);
+    chat.prepare_account(None).unwrap();
+    chat.set_account_state(AccountState::Active).unwrap();
+    assert!(chat.last_resort_due(now).unwrap());
+    chat.last_resort_uploaded(now).unwrap();
+    assert!(!chat.last_resort_due(now + WEEK - 1).unwrap());
+    assert!(chat.last_resort_due(now + WEEK).unwrap());
+    // The clock of the phone was wrong when it was uploaded.
+    assert!(chat.last_resort_due(now - 86_400).unwrap());
+    // Saying "active" again changes nothing, but a server that forgot the account has no package.
+    chat.set_account_state(AccountState::Active).unwrap();
+    assert!(!chat.last_resort_due(now).unwrap());
+    chat.set_account_state(AccountState::Unknown).unwrap();
+    chat.set_account_state(AccountState::Active).unwrap();
+    assert!(chat.last_resort_due(now).unwrap());
+}
+
+fn findable_answer_is_remembered(make: Make) {
+    let (dir, mut chat) = blank(make);
+    chat.prepare_account(None).unwrap();
+    assert!(!chat.findable_answered().unwrap());
+    chat.set_findable_answered().unwrap();
+    drop(chat);
+    let chat = ChatEngine::open(&dir.path().join("c.db"), &KEY, make()).unwrap();
+    assert!(chat.findable_answered().unwrap());
 }

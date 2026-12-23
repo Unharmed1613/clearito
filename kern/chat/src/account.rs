@@ -50,7 +50,9 @@ pub(crate) const SCHEMA: &str = "
         device BLOB NOT NULL,
         login_secret BLOB NOT NULL,
         record BLOB NOT NULL,
-        name TEXT
+        name TEXT,
+        findable_answered INTEGER NOT NULL DEFAULT 0,
+        last_resort_uploaded INTEGER
     ) STRICT;";
 
 pub(crate) fn check_library(db: &Connection, name: &str) -> Result<(), ChatError> {
@@ -144,7 +146,11 @@ impl ChatEngine {
         let Some((_, name)) = stored.filter(|_| new != AccountState::Pending) else {
             return Err(ChatError::AccountExists);
         };
-        tx.execute("UPDATE account SET state = ?1", [name])?;
+        // Whenever the account becomes active, the server has no packages of this device.
+        tx.execute(
+            "UPDATE account SET state = ?1, last_resort_uploaded = iif(state = ?1, last_resort_uploaded, NULL)",
+            [name],
+        )?;
         Ok(tx.commit()?)
     }
 
@@ -167,5 +173,32 @@ impl ChatEngine {
     pub fn name(&self) -> Result<Option<String>, ChatError> {
         let name = self.db.query_row("SELECT name FROM account", [], |r| r.get(0));
         Ok(name.optional()?.flatten())
+    }
+
+    /// Whether the last-resort package on the server should be replaced.
+    pub fn last_resort_due(&self, now: i64) -> Result<bool, ChatError> {
+        const WEEK: i64 = 7 * 86_400;
+        let sql = "SELECT last_resort_uploaded FROM account";
+        let uploaded: Option<Option<i64>> = self.db.query_row(sql, [], |r| r.get(0)).optional()?;
+        let uploaded = uploaded.ok_or(ChatError::NoAccount)?;
+        Ok(uploaded.is_none_or(|t| now < t || now >= t + WEEK))
+    }
+
+    pub fn last_resort_uploaded(&mut self, now: i64) -> Result<(), ChatError> {
+        self.db
+            .execute("UPDATE account SET last_resort_uploaded = ?1", [now])?;
+        Ok(())
+    }
+
+    /// Whether the user has decided if others may find the account by its number.
+    pub fn findable_answered(&self) -> Result<bool, ChatError> {
+        let sql = "SELECT findable_answered FROM account";
+        let answered = self.db.query_row(sql, [], |r| r.get(0)).optional()?;
+        Ok(answered.unwrap_or(false))
+    }
+
+    pub fn set_findable_answered(&mut self) -> Result<(), ChatError> {
+        self.db.execute("UPDATE account SET findable_answered = 1", [])?;
+        Ok(())
     }
 }

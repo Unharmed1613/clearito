@@ -204,6 +204,23 @@ impl Core {
         Ok(self.engine().name()?)
     }
 
+    pub fn last_resort_due(&self, now: i64) -> Result<bool, KernError> {
+        Ok(self.engine().last_resort_due(now)?)
+    }
+
+    pub fn last_resort_uploaded(&self, now: i64) -> Result<(), KernError> {
+        Ok(self.engine().last_resort_uploaded(now)?)
+    }
+
+    /// Whether the user has decided if others may find the account by its number.
+    pub fn findable_answered(&self) -> Result<bool, KernError> {
+        Ok(self.engine().findable_answered()?)
+    }
+
+    pub fn set_findable_answered(&self) -> Result<(), KernError> {
+        Ok(self.engine().set_findable_answered()?)
+    }
+
     pub fn key_packages(&self, count: u32, last_resort: bool) -> Result<Vec<Vec<u8>>, KernError> {
         Ok(self.engine().key_packages(count as usize, last_resort)?)
     }
@@ -246,6 +263,41 @@ impl Core {
     pub fn round(&self, chat: String) -> Result<u64, KernError> {
         Ok(self.engine().round(&unhex(&chat)?)?)
     }
+}
+
+/// The number in the form the server expects, or nothing if it is not a German mobile number.
+#[uniffi::export]
+pub fn german_mobile(input: String) -> Option<String> {
+    clearito_wire::german_mobile(&input)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Error)]
+pub enum NameError {
+    Empty,
+    TooLong,
+}
+
+impl Display for NameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for NameError {}
+
+/// The name without invisible characters, as it would be stored.
+#[uniffi::export]
+pub fn clean_name(input: String) -> Result<String, NameError> {
+    clearito_wire::clean_name(&input).map_err(|e| match e {
+        clearito_wire::NameError::Empty => NameError::Empty,
+        clearito_wire::NameError::TooLong => NameError::TooLong,
+    })
+}
+
+/// When the account is deleted if the app is not opened again after `now`.
+#[uniffi::export]
+pub fn deletion_time_from(now: i64) -> i64 {
+    clearito_wire::deletion_time(clearito_wire::month_of(now))
 }
 
 #[cfg(test)]
