@@ -6,6 +6,7 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use clearito_wire::api::{ErrorBody, ErrorCode};
 use serde::de::DeserializeOwned;
@@ -94,8 +95,18 @@ impl IntoResponse for ApiError {
     }
 }
 
-/// Reads up to `max` bytes. The router allows more than that, so that the phone gets this error and
-/// not a connection that breaks off while it is still sending.
+/// Reads a request completely before anything answers it. Otherwise the connection breaks off while
+/// the phone is still sending, and it never gets the answer.
+pub(crate) async fn read_first(request: Request, next: Next) -> Response {
+    let (parts, body) = request.into_parts();
+    let whole = Request::from_parts(parts.clone(), body);
+    match read(whole, &(), usize::MAX).await {
+        Ok(bytes) => next.run(Request::from_parts(parts, bytes.into())).await,
+        Err(e) => e.into_response(),
+    }
+}
+
+/// Reads up to `max` bytes. The router allows more than that, so that `TooLarge` still arrives.
 async fn read<S: Send + Sync>(request: Request, state: &S, max: usize) -> Result<Bytes, ApiError> {
     match Bytes::from_request(request, state).await {
         Ok(bytes) if bytes.len() <= max => Ok(bytes),

@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
+use axum::middleware::from_fn;
 use axum::routing::{delete, get, post, put};
 use clearito_wire::api::ErrorCode;
 use rusqlite::Connection;
@@ -198,6 +199,7 @@ impl App {
             .nest("/v1", v1)
             .fallback(not_found)
             .method_not_allowed_fallback(not_found)
+            .layer(from_fn(error::read_first))
             .layer(DefaultBodyLimit::max(2 * MAX_PACKAGES_BODY))
             .with_state(self.clone())
     }

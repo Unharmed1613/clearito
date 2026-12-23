@@ -314,6 +314,7 @@ class Account private constructor(private val context: Context) {
             mutableState.update { it.copy(offline = false) }
             if (prefs.getBoolean(DELETING, false)) prefs.edit { remove(DELETING) }
         } catch (_: IOException) {
+            token = null
             mutableState.update { it.copy(offline = true) }
         } catch (e: ApiException) {
             // Those that say something about the account are already handled in logIn.

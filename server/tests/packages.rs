@@ -69,6 +69,18 @@ fn a_package_goes_to_one_person_only() {
     assert_eq!(taken, packages);
 }
 
+/// Otherwise the connection breaks while the phone is still sending, and it never learns that it
+/// has to log in again.
+#[test]
+fn an_early_refusal_arrives_after_a_large_request() {
+    let s = Server::start();
+    let packages = vec![0; 1_000_000];
+    for _ in 0..50 {
+        s.raw("PUT", "/packages", "expired", packages.clone())
+            .fails(401, "session_invalid");
+    }
+}
+
 #[test]
 fn packages_need_a_login() {
     let s = Server::start();
