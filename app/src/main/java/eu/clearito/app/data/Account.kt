@@ -3,6 +3,8 @@ package eu.clearito.app.data
 import android.content.Context
 import android.util.Base64
 import androidx.core.content.edit
+import eu.clearito.app.cancelReminders
+import eu.clearito.app.setReminders
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +23,7 @@ import org.json.JSONObject
 import uniffi.clearito_ffi.AccountState
 import uniffi.clearito_ffi.Core
 import uniffi.clearito_ffi.Registration
+import uniffi.clearito_ffi.deletionTimeFrom
 
 /**
  * The own account: what is stored on the phone and what the server knows. One instance per process,
@@ -51,6 +54,11 @@ class Account private constructor(private val context: Context) {
     }.await()
 
     private fun open() {
+        if (prefs.getBoolean(WIPING, false)) erase()
+        load()
+    }
+
+    private fun load() {
         core = Core.open(context.filesDir.path, DatabaseKey(context).load())
         val account = core.accountState()
         mutableState.value = AppState(
@@ -61,6 +69,7 @@ class Account private constructor(private val context: Context) {
             findableAnswered = core.findableAnswered(),
             notificationsAsked = prefs.getBoolean(NOTIFICATIONS, false),
             pendingUncertain = account == AccountState.PENDING,
+            ownWait = prefs.getLong(OWN_WAIT, 0).takeIf { it != 0L },
         )
     }
 
@@ -68,6 +77,7 @@ class Account private constructor(private val context: Context) {
     suspend fun opened() = run {
         connected {
             authorized("POST", "/account/opened")
+            setReminders(context, deletionTimeFrom(now()))
             refresh()
         }
         registerAgain()
@@ -120,6 +130,7 @@ class Account private constructor(private val context: Context) {
 
     suspend fun setFindable(findable: Boolean) = run {
         authorized("PUT", "/account/findable", json("findable" to findable))
+        prefs.edit { putBoolean(FINDABLE, findable) }
         core.setFindableAnswered()
         mutableState.update { it.copy(findableAnswered = true, status = it.status?.copy(findable = findable)) }
     }
@@ -165,24 +176,125 @@ class Account private constructor(private val context: Context) {
     private fun send(own: Registration, mode: String, ticket: String, pin: String?) {
         // Only an answer tells whether the account exists now.
         mutableState.update { it.copy(account = core.accountState(), pendingUncertain = true) }
-        val body = json(
-            "ticket" to ticket,
-            "mode" to mode,
-            "pin" to pin,
-            "account" to own.account,
-            "device" to own.device,
-            "login_key" to encode(own.loginKey),
-            "record" to encode(own.record),
-        )
         try {
-            request("POST", "/accounts", body)
+            request("POST", "/accounts", registration(own, mode, ticket, pin))
         } catch (e: ApiException) {
             mutableState.update { it.copy(pendingUncertain = false, confirmed = it.confirmed?.after(e)) }
             throw e
         }
         remember(AccountState.ACTIVE)
         // The account is ready. What is missing follows when the app is opened or after a minute.
+        connected {
+            setReminders(context, deletionTimeFrom(now()))
+            refresh()
+        }
+    }
+
+    // Settings
+
+    /** Sets, changes or removes the PIN. Without [new] it is removed. */
+    suspend fun setPin(current: String?, new: String?) = run {
+        try {
+            authorized("PUT", "/account/pin", json("current" to current, "new" to new))
+        } finally {
+            // Also after a wrong PIN, because it may be locked now.
+            connected { refresh() }
+        }
+    }
+
+    /** Whether the confirmed number belongs to somebody else's account, which would have to go. */
+    suspend fun confirmNumber(number: String, code: String): Confirmed = run { check(number, code) }
+
+    fun isOwn(existing: Existing) = existing.account == state.value.id
+
+    /** Moves the account to the confirmed number. With the own number, this only stops a takeover. */
+    suspend fun setNumber(ticket: String, pin: String?, deleteExisting: Boolean, existingPin: String?) = run {
+        val body = json(
+            "ticket" to ticket,
+            "pin" to pin,
+            "delete_existing" to deleteExisting,
+            "existing_pin" to existingPin,
+        )
+        authorized("PUT", "/account/number", body)
+        rememberOwnWait(null)
         connected { refresh() }
+    }
+
+    /**
+     * The PIN of this account was forgotten. Returns false if the number is not the own one.
+     *
+     * The period is only remembered as the own one if none was running before. Otherwise this phone
+     * would hide the warning about a stranger who has started it.
+     */
+    suspend fun forgetPin(number: String, code: String): Boolean = run {
+        val confirmed = check(number, code)
+        val existing = confirmed.existing
+        if (existing == null || !isOwn(existing)) return@run false
+        val until = request("POST", "/wait", json("ticket" to confirmed.ticket)).getLong("wait_until")
+        if (existing.waitUntil == null) rememberOwnWait(until)
+        connected { refresh() }
+        true
+    }
+
+    private fun rememberOwnWait(until: Long?) {
+        prefs.edit(commit = true) { if (until == null) remove(OWN_WAIT) else putLong(OWN_WAIT, until) }
+        mutableState.update { it.copy(ownWait = until) }
+    }
+
+    /** The server does not know the account any more, so it is registered again with the same keys. */
+    suspend fun confirmAgain(number: String, code: String) = run {
+        val confirmed = check(number, code)
+        val existing = confirmed.existing
+        when {
+            existing == null -> restore(confirmed.ticket)
+            // It came back, or the answer to the last attempt got lost.
+            isOwn(existing) -> authorized("POST", "/account/opened")
+            else -> remember(AccountState.REPLACED)
+        }
+        connected { refresh() }
+    }
+
+    private fun restore(ticket: String) {
+        val own = core.registration()
+        request("POST", "/accounts", registration(own, "new", ticket, null))
+        remember(AccountState.ACTIVE)
+        authorized("PUT", "/account/findable", json("findable" to prefs.getBoolean(FINDABLE, false)))
+    }
+
+    /**
+     * Deletes the account on the server and then everything on this phone. If the server cannot be
+     * reached, nothing on this phone changes.
+     */
+    suspend fun delete() = run {
+        prefs.edit(commit = true) { putBoolean(DELETING, true) }
+        try {
+            authorized("DELETE", "/account")
+        } catch (e: ApiException) {
+            // An earlier attempt has worked, but its answer got lost. Or the server lost the account.
+            if (e.code != "deleted" && e.code != "unknown") throw e
+        }
+        wipe()
+    }
+
+    /** Deletes everything on this phone, to begin again. */
+    suspend fun startOver() = run { wipe() }
+
+    private fun wipe() {
+        // The next start goes on if the app ends in the middle of this.
+        prefs.edit(commit = true) { putBoolean(WIPING, true) }
+        core.close()
+        token = null
+        erase()
+        load()
+    }
+
+    private fun erase() {
+        cancelReminders(context)
+        // Without its key the database is unreadable, whatever remains of it in the flash memory.
+        DatabaseKey(context).delete()
+        val files = context.filesDir.listFiles { file -> file.name.startsWith(DATABASE) }.orEmpty()
+        for (file in files) check(file.delete()) { "cannot delete the database" }
+        prefs.edit(commit = true) { clear() }
     }
 
     // What the server has to know
@@ -200,11 +312,14 @@ class Account private constructor(private val context: Context) {
             if (token == null || state.value.clockWrong) logIn()
             work()
             mutableState.update { it.copy(offline = false) }
+            if (prefs.getBoolean(DELETING, false)) prefs.edit { remove(DELETING) }
         } catch (_: IOException) {
             mutableState.update { it.copy(offline = true) }
         } catch (e: ApiException) {
             // Those that say something about the account are already handled in logIn.
             if (e.code !in GONE) mutableState.update { it.copy(offline = true) }
+            // The user wanted this, but the answer of the server got lost.
+            if (e.code == "deleted" && prefs.getBoolean(DELETING, false)) wipe()
         }
     }
 
@@ -275,6 +390,8 @@ class Account private constructor(private val context: Context) {
             mutableState.update { it.copy(pendingUncertain = false) }
         } else {
             remember(account)
+            // The server will not delete this account for lack of use any more.
+            cancelReminders(context)
         }
     }
 
@@ -294,6 +411,15 @@ class Account private constructor(private val context: Context) {
     companion object {
         private const val TERMS = "terms_accepted"
         private const val NOTIFICATIONS = "notifications_asked"
+        private const val FINDABLE = "findable"
+        private const val OWN_WAIT = "own_wait"
+
+        /** The user has confirmed the deletion, but maybe the server has not heard of it. */
+        private const val DELETING = "deleting"
+        private const val WIPING = "wiping"
+
+        /** As the core names it. Its other files begin with the same name. */
+        private const val DATABASE = "clearito.db"
         private val GONE = mapOf(
             "replaced" to AccountState.REPLACED,
             "deleted" to AccountState.DELETED,
@@ -320,6 +446,16 @@ class Account private constructor(private val context: Context) {
         /** Leaves out what is null. */
         private fun json(vararg values: Pair<String, Any?>) =
             JSONObject().apply { for ((key, value) in values) if (value != null) put(key, value) }
+
+        private fun registration(own: Registration, mode: String, ticket: String, pin: String?) = json(
+            "ticket" to ticket,
+            "mode" to mode,
+            "pin" to pin,
+            "account" to own.account,
+            "device" to own.device,
+            "login_key" to encode(own.loginKey),
+            "record" to encode(own.record),
+        )
 
         private fun JSONObject.optionalLong(key: String) = if (isNull(key)) null else getLong(key)
     }

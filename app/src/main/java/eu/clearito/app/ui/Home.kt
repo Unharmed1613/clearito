@@ -2,6 +2,7 @@ package eu.clearito.app.ui
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,29 +12,38 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import eu.clearito.app.R
+import eu.clearito.app.data.Account
+import eu.clearito.app.data.AppState
 import eu.clearito.app.data.Step
 import eu.clearito.app.data.nextStep
 import eu.clearito.app.ui.theme.LocalClearColors
 
 @Composable
-fun App(form: Form = viewModel()) {
+fun App(form: Form) {
     val state by form.account.state.collectAsStateWithLifecycle()
     val step = nextStep(state)
     val context = LocalContext.current
@@ -57,17 +67,52 @@ fun App(form: Form = viewModel()) {
                 }
                 Step.FINDABLE -> AskFindable(form)
                 Step.NOTIFICATIONS -> AskNotifications(form)
-                Step.HOME, Step.REPLACED, Step.DELETED, Step.UNKNOWN -> Chats()
+                Step.HOME -> Home(form, state)
+                Step.REPLACED -> Replaced(form)
+                Step.DELETED -> Deleted(form)
+                Step.UNKNOWN -> Unknown(form)
             }
         }
     }
 }
 
 @Composable
-fun Chats() {
+private fun Home(form: Form, state: AppState) {
+    val place = form.place
+    // Setup and other screens share the form, so nothing from there may be left.
+    LaunchedEffect(Unit) { if (place == null) form.clear() }
+    BackHandler(place != null) { form.go(place?.parent) }
+    key(place) { if (place == null) Chats(form, state) else Settings(form, state, place) }
+
+    // A waiting period that this phone has started itself is no attack.
+    val wait = state.status?.waitUntil?.takeIf { it != state.ownWait } ?: return
+    if (form.seenWait == wait || place == Place.STOP) return
+    AlertDialog(
+        onDismissRequest = { form.seenWait = wait },
+        title = { Text(stringResource(R.string.takeover_title)) },
+        text = { Text(takeoverText(wait)) },
+        confirmButton = {
+            TextButton({
+                form.seenWait = wait
+                form.go(Place.STOP)
+            }) { Text(stringResource(R.string.takeover_stop)) }
+        },
+        dismissButton = { TextButton({ form.seenWait = wait }) { Text(stringResource(R.string.not_now)) } },
+    )
+}
+
+@Composable
+private fun takeoverText(wait: Long) =
+    stringResource(R.string.takeover_text, LocalContext.current.formatTime(wait))
+
+@Composable
+private fun Chats(form: Form, state: AppState) {
     val colors = LocalClearColors.current
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 24.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 stringResource(R.string.app_name),
                 Modifier.weight(1f).semantics { heading() },
@@ -75,7 +120,62 @@ fun Chats() {
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
             )
+            IconButton({ form.go(Place.SETTINGS) }) {
+                Icon(painterResource(R.drawable.ic_more), stringResource(R.string.settings), tint = colors.heading)
+            }
+        }
+        state.status?.waitUntil?.takeIf { it != state.ownWait }?.let { wait ->
+            Banner(takeoverText(wait), stringResource(R.string.takeover_stop)) { form.go(Place.STOP) }
         }
         Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) { Body(stringResource(R.string.no_chats)) }
     }
+}
+
+@Composable
+private fun Replaced(form: Form) = Ended(
+    form,
+    stringResource(R.string.replaced_title),
+    stringResource(R.string.replaced_text),
+    stringResource(R.string.replaced_again),
+)
+
+@Composable
+private fun Deleted(form: Form) = Ended(
+    form,
+    stringResource(R.string.deleted_title),
+    stringResource(R.string.deleted_text),
+    stringResource(R.string.deleted_again),
+)
+
+/** The account is gone from this phone. Going on means to begin with an empty app. */
+@Composable
+private fun Ended(form: Form, title: String, text: String, again: String) {
+    var ask by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { form.go(null) }
+    Page(title, buttons = { MainButton(again, !form.busy) { ask = true } }) {
+        Body(text)
+        ProblemText(form.problem)
+    }
+    if (ask) {
+        Question(
+            stringResource(R.string.start_over_question),
+            stringResource(R.string.start_over_text),
+            stringResource(R.string.start_over_yes),
+            { ask = false },
+        ) {
+            ask = false
+            form.run { startOver() }
+        }
+    }
+}
+
+@Composable
+private fun Unknown(form: Form) {
+    LaunchedEffect(Unit) { form.go(null) }
+    ConfirmNumber(
+        form,
+        stringResource(R.string.unknown_title),
+        stringResource(R.string.unknown_text),
+        onCode = Account::confirmAgain,
+    )
 }

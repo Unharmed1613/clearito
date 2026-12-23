@@ -74,4 +74,73 @@
 
     <!-- Chats -->
     <string name="no_chats">No chats yet</string>
+    <string name="takeover_title">Somebody wants your account</string>
+    <string name="takeover_text">Somebody with your number wants to take over your account. If you do nothing, this is possible from %1$s.</string>
+    <string name="takeover_stop">Stop</string>
+    <string name="takeover_stopped">The takeover was stopped.</string>
+    <string name="replaced_title">Signed out</string>
+    <string name="replaced_text">Your account is now used on another phone. Your chats can still be read here.</string>
+    <string name="replaced_again">Sign in here again</string>
+    <string name="deleted_title">Account deleted</string>
+    <string name="deleted_text">Your account no longer exists. Your chats can still be read here.</string>
+    <string name="deleted_again">Start again</string>
+    <string name="start_over_question">Delete everything on this phone?</string>
+    <string name="start_over_text">clearito starts empty. The chats on this phone are deleted for good.</string>
+    <string name="start_over_yes">Delete and continue</string>
+    <string name="unknown_title">Confirm your number</string>
+    <string name="unknown_text">The server no longer knows your account. Confirm your number again.</string>
+
+    <!-- Settings -->
+    <string name="settings">Settings</string>
+    <string name="save">Save</string>
+    <string name="saved">Saved</string>
+    <string name="findable">Who can find me</string>
+    <string name="findable_on">People who have my number</string>
+    <string name="findable_off">Nobody</string>
+    <string name="not_loaded">No connection</string>
+    <string name="change_number">Change number</string>
+    <string name="change_number_text">Your account moves to another number. Enter the new one.</string>
+    <string name="number_changed">Your number was changed.</string>
+    <string name="stop_title">Stop the takeover</string>
+    <string name="stop_text">Confirm that the number is yours. If you no longer have it, enter your new one.</string>
+    <string name="finish_title">Almost done</string>
+    <string name="own_pin">PIN of your account</string>
+    <string name="other_account">This number already has another account. If you continue, it is deleted for good.</string>
+    <string name="other_account_pin">PIN of the other account</string>
+    <string name="other_account_yes">Delete the other account and continue</string>
+    <string name="other_account_question">Delete the other account?</string>
+    <string name="pin_text">With a PIN nobody can take over your account, even if they get your number. If you forget it, you have to wait for 7 days.</string>
+    <string name="pin_on">On</string>
+    <string name="pin_off">Off</string>
+    <string name="pin_current">Current PIN</string>
+    <string name="pin_new">New PIN, 6 to 12 digits</string>
+    <string name="pin_repeat">Repeat the new PIN</string>
+    <string name="pin_set">Set PIN</string>
+    <string name="pin_change">Change PIN</string>
+    <string name="pin_remove">Remove PIN</string>
+    <string name="pin_remove_question">Remove the PIN?</string>
+    <string name="pin_remove_text">Then whoever gets your number can take over your account.</string>
+    <string name="pin_removed">The PIN was removed.</string>
+    <string name="pin_saved">The PIN was saved.</string>
+    <string name="pin_wait_over">The waiting time is over. You can remove the PIN now without entering it.</string>
+    <string name="pin_wait_running">You can remove the PIN here from %1$s. You have 7 days to do this.</string>
+    <string name="pin_forgotten_text">Confirm your number. After 7 days you can remove the PIN here.</string>
+    <string name="pin_wait_started">The waiting time has started.</string>
+    <string name="problem_not_own_number">This is not the number of your account.</string>
+    <string name="problem_pin_format">A PIN has 6 to 12 digits.</string>
+    <string name="problem_pin_repeat">The two new PINs are different.</string>
+    <string name="delete_account">Delete account</string>
+    <string name="delete_text">Your account is deleted on the server at once, and everything clearito stores on this phone. This cannot be undone.</string>
+    <string name="delete_text_others">Messages you have sent stay on the phones of the others.</string>
+    <string name="delete_question">Delete your account for good?</string>
+    <string name="delete_yes">Delete for good</string>
+    <string name="problem_delete_offline">No connection. Nothing was deleted on this phone. Try again later.</string>
+    <string name="info">About clearito</string>
+    <string name="version">Version %1$s</string>
+    <string name="licenses">Licenses</string>
+    <string name="licenses_text">clearito uses these open-source components.</string>
+
+    <!-- Reminder -->
+    <string name="reminder_channel">Your account</string>
+    <string name="reminder_text">Open clearito, or your account will be deleted on %1$s.</string>
 </resources>

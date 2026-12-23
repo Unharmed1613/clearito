@@ -2,6 +2,7 @@ package eu.clearito.app.ui
 
 import android.app.Application
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import eu.clearito.app.data.Account
 import eu.clearito.app.data.ApiException
+import eu.clearito.app.data.Confirmed
 import java.io.IOException
 import kotlinx.coroutines.launch
 import uniffi.clearito_ffi.germanMobile
@@ -30,6 +32,17 @@ class Form(application: Application) : AndroidViewModel(application) {
     var newPin by mutableStateOf("")
     var repeatedPin by mutableStateOf("")
     var name by mutableStateOf("")
+
+    /** A number that was confirmed to move the account there, or to stop a takeover. */
+    var confirmed by mutableStateOf<Confirmed?>(null)
+    var otherPin by mutableStateOf("")
+
+    /** Where the user is, apart from the chats. */
+    var place by mutableStateOf<Place?>(null)
+        private set
+
+    /** The user has seen the warning about this waiting period since the app was opened. */
+    var seenWait by mutableStateOf<Long?>(null)
 
     /** The number that got the last code, as the server expects it. */
     var sentTo by mutableStateOf<String?>(null)
@@ -88,7 +101,35 @@ class Form(application: Application) : AndroidViewModel(application) {
         repeatedPin = ""
         name = ""
         sentTo = null
+        confirmed = null
+        otherPin = ""
     }
+
+    fun go(place: Place?) {
+        clear()
+        this.place = place
+    }
+
+    /** Leaves the place after its work is done. */
+    fun done(message: Int) {
+        Toast.makeText(getApplication(), message, Toast.LENGTH_LONG).show()
+        go(place?.parent)
+    }
+}
+
+enum class Place(val parent: Place? = null) {
+    SETTINGS,
+    NAME(SETTINGS),
+    FINDABLE(SETTINGS),
+    NUMBER(SETTINGS),
+    PIN(SETTINGS),
+    PIN_FORGOTTEN(PIN),
+    DELETE(SETTINGS),
+    INFO(SETTINGS),
+    LICENSES(INFO),
+
+    /** From the warning above the chats. */
+    STOP,
 }
 
 sealed interface Problem {

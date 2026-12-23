@@ -148,6 +148,7 @@ private fun problemText(problem: Problem): String = when (problem) {
                 else stringResource(R.string.problem_code_expired)
             "code_expired" -> stringResource(R.string.problem_code_expired)
             "ticket_invalid", "mode_mismatch" -> stringResource(R.string.problem_ticket)
+            "number_in_use" -> stringResource(R.string.other_account)
             "pin_required", "existing_pin_required" -> stringResource(R.string.problem_pin_missing)
             "pin_wrong", "existing_pin_wrong" ->
                 if (left > 0) pluralStringResource(R.plurals.problem_pin_wrong, left, left)

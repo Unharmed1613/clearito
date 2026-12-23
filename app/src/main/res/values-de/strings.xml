@@ -73,4 +73,73 @@
 
     <!-- Chats -->
     <string name="no_chats">Noch keine Chats</string>
+    <string name="takeover_title">Jemand will dein Konto</string>
+    <string name="takeover_text">Jemand mit deiner Nummer will dein Konto übernehmen. Ohne dein Eingreifen geht das ab dem %1$s.</string>
+    <string name="takeover_stop">Stoppen</string>
+    <string name="takeover_stopped">Die Übernahme ist gestoppt.</string>
+    <string name="replaced_title">Abgemeldet</string>
+    <string name="replaced_text">Dein Konto wird jetzt auf einem anderen Handy genutzt. Deine Chats bleiben hier lesbar.</string>
+    <string name="replaced_again">Hier wieder anmelden</string>
+    <string name="deleted_title">Konto gelöscht</string>
+    <string name="deleted_text">Dein Konto gibt es nicht mehr. Deine Chats bleiben hier lesbar.</string>
+    <string name="deleted_again">Neu anfangen</string>
+    <string name="start_over_question">Alles auf diesem Handy löschen?</string>
+    <string name="start_over_text">clearito beginnt leer. Die Chats auf diesem Handy werden endgültig gelöscht.</string>
+    <string name="start_over_yes">Löschen und weiter</string>
+    <string name="unknown_title">Nummer bestätigen</string>
+    <string name="unknown_text">Der Server kennt dein Konto nicht mehr. Bestätige deine Nummer noch einmal.</string>
+
+    <!-- Settings -->
+    <string name="settings">Einstellungen</string>
+    <string name="save">Speichern</string>
+    <string name="saved">Gespeichert</string>
+    <string name="findable">Wer mich finden darf</string>
+    <string name="findable_on">Leute, die meine Nummer haben</string>
+    <string name="findable_off">Niemand</string>
+    <string name="not_loaded">Keine Verbindung</string>
+    <string name="change_number">Handynummer wechseln</string>
+    <string name="change_number_text">Dein Konto zieht auf eine andere Nummer um. Gib die neue ein.</string>
+    <string name="number_changed">Deine Nummer ist gewechselt.</string>
+    <string name="stop_title">Übernahme stoppen</string>
+    <string name="stop_text">Bestätige, dass die Nummer dir gehört. Hast du sie nicht mehr, gib deine neue ein.</string>
+    <string name="finish_title">Fast fertig</string>
+    <string name="own_pin">PIN deines Kontos</string>
+    <string name="other_account">Zu dieser Nummer gibt es schon ein anderes Konto. Wenn du weitermachst, wird es endgültig gelöscht.</string>
+    <string name="other_account_pin">PIN des anderen Kontos</string>
+    <string name="other_account_yes">Anderes Konto löschen und weiter</string>
+    <string name="other_account_question">Anderes Konto löschen?</string>
+    <string name="pin_text">Mit einer PIN kann niemand dein Konto übernehmen, auch wenn er deine Nummer bekommt. Vergisst du sie, musst du 7 Tage warten.</string>
+    <string name="pin_on">An</string>
+    <string name="pin_off">Aus</string>
+    <string name="pin_current">Bisherige PIN</string>
+    <string name="pin_new">Neue PIN, 6 bis 12 Ziffern</string>
+    <string name="pin_repeat">Neue PIN wiederholen</string>
+    <string name="pin_set">PIN festlegen</string>
+    <string name="pin_change">PIN ändern</string>
+    <string name="pin_remove">PIN entfernen</string>
+    <string name="pin_remove_question">PIN entfernen?</string>
+    <string name="pin_remove_text">Danach kann dein Konto übernehmen, wer deine Nummer bekommt.</string>
+    <string name="pin_removed">Die PIN ist entfernt.</string>
+    <string name="pin_saved">Die PIN ist gespeichert.</string>
+    <string name="pin_wait_over">Die Wartezeit ist vorbei. Du kannst die PIN jetzt entfernen, ohne sie einzugeben.</string>
+    <string name="pin_wait_running">Ab dem %1$s kannst du die PIN hier entfernen. Dafür hast du 7 Tage Zeit.</string>
+    <string name="pin_forgotten_text">Bestätige deine Nummer. Nach 7 Tagen kannst du die PIN hier entfernen.</string>
+    <string name="pin_wait_started">Die Wartezeit läuft.</string>
+    <string name="problem_not_own_number">Das ist nicht die Nummer deines Kontos.</string>
+    <string name="problem_pin_format">Eine PIN hat 6 bis 12 Ziffern.</string>
+    <string name="problem_pin_repeat">Die beiden neuen PINs sind verschieden.</string>
+    <string name="delete_account">Konto löschen</string>
+    <string name="delete_text">Dein Konto wird sofort auf dem Server gelöscht und dazu alles, was clearito auf diesem Handy speichert. Das lässt sich nicht rückgängig machen.</string>
+    <string name="delete_text_others">Gesendete Nachrichten bleiben auf den Handys der anderen.</string>
+    <string name="delete_question">Konto endgültig löschen?</string>
+    <string name="delete_yes">Endgültig löschen</string>
+    <string name="problem_delete_offline">Keine Verbindung. Auf diesem Handy wurde nichts gelöscht. Versuch es später noch einmal.</string>
+    <string name="info">Über clearito</string>
+    <string name="version">Version %1$s</string>
+    <string name="licenses">Lizenzen</string>
+    <string name="licenses_text">clearito nutzt diese quelloffenen Bausteine.</string>
+
+    <!-- Reminder -->
+    <string name="reminder_channel">Dein Konto</string>
+    <string name="reminder_text">Öffne clearito, sonst wird dein Konto am %1$s gelöscht.</string>
 </resources>
