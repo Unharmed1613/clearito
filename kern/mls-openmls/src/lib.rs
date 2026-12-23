@@ -2,7 +2,9 @@
 
 use std::fmt::Display;
 
-use clearito_mls_api::{ChatId, ContentType, Decrypted, Header, MlsEngine, MlsError};
+use clearito_mls_api::{
+    AccountId, ChatId, ContentType, Decrypted, DeviceId, DeviceRecord, Header, MlsEngine, MlsError, Peer,
+};
 use openmls::prelude::tls_codec::{DeserializeBytes, Serialize as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -10,7 +12,8 @@ use openmls_libcrux_crypto::CryptoProvider;
 use openmls_sqlite_storage::{Codec, SqliteStorageProvider};
 use openmls_traits::OpenMlsProvider;
 use openmls_traits::crypto::OpenMlsCrypto;
-use rusqlite::{Connection, Transaction};
+use openmls_traits::signatures::Signer as _;
+use rusqlite::{Connection, OptionalExtension, Transaction};
 
 /// MLS pads the plaintext to a multiple of this, so that the length says less about the text.
 const PADDING: usize = 256;
@@ -48,10 +51,8 @@ impl OpenMlsEngine {
     }
 
     fn identity(&self, tx: &Transaction) -> Result<(SignatureKeyPair, CredentialWithKey), MlsError> {
-        let (device, public): (Vec<u8>, Vec<u8>) =
-            tx.query_row("SELECT device, public_key FROM openmls_identity", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?;
+        let own = self.own_record(tx)?;
+        let public = own.device_key.clone();
         let keys = SignatureKeyPair::read(
             &self.provider(tx).storage,
             &public,
@@ -59,14 +60,42 @@ impl OpenMlsEngine {
         )
         .ok_or_else(|| MlsError::Storage("signature key is missing".into()))?;
         let credential = CredentialWithKey {
-            credential: BasicCredential::new(device).into(),
+            credential: BasicCredential::new(identity(&own)).into(),
             signature_key: public.into(),
         };
         Ok((keys, credential))
     }
 
+    fn own_record(&self, tx: &Transaction) -> Result<DeviceRecord, MlsError> {
+        let record: Option<Vec<u8>> = tx
+            .query_row("SELECT record FROM openmls_identity", [], |r| r.get(0))
+            .optional()?;
+        DeviceRecord::decode(&record.ok_or_else(|| MlsError::Invalid("no identity yet".into()))?)
+    }
+
     fn load(&self, tx: &Transaction, chat: &ChatId) -> Result<MlsGroup, MlsError> {
         MlsGroup::load(&self.provider(tx).storage, &GroupId::from_slice(chat))?.ok_or(MlsError::UnknownChat)
+    }
+
+    /// Checks everything about a record from the other side that does not need the MLS group.
+    fn verified_record(&self, tx: &Transaction, record: &[u8]) -> Result<DeviceRecord, MlsError> {
+        let record = DeviceRecord::decode(record)?;
+        let scheme = self.suite.signature_algorithm();
+        if record.scheme != scheme as u16 {
+            return Err(MlsError::Invalid("other signature scheme".into()));
+        }
+        self.crypto
+            .verify_signature(
+                scheme,
+                &record.signed_part(),
+                &record.account_key,
+                &record.signature,
+            )
+            .map_err(|_| MlsError::Invalid("the account key does not vouch for the device".into()))?;
+        if record.account == self.own_record(tx)?.account {
+            return Err(MlsError::Invalid("chat with the own account".into()));
+        }
+        Ok(record)
     }
 
     fn must_not_exist(&self, tx: &Transaction, chat: &ChatId) -> Result<(), MlsError> {
@@ -176,6 +205,21 @@ fn failed(tx: &Transaction, e: impl Display) -> MlsError {
     }
 }
 
+/// What MLS knows a device by: the account and the device id.
+fn identity(record: &DeviceRecord) -> Vec<u8> {
+    [record.account, record.device].concat()
+}
+
+/// The record has to name exactly the device that takes part in the MLS group.
+fn belongs_to(leaf: &LeafNode, record: &DeviceRecord) -> Result<(), MlsError> {
+    let same_name = BasicCredential::try_from(leaf.credential().clone())
+        .is_ok_and(|credential| credential.identity() == identity(record));
+    if !same_name || leaf.signature_key().as_slice() != record.device_key {
+        return Err(MlsError::Invalid("device record of another device".into()));
+    }
+    Ok(())
+}
+
 fn invalid(e: impl Display) -> MlsError {
     MlsError::Invalid(e.to_string())
 }
@@ -208,20 +252,51 @@ impl MlsEngine for OpenMlsEngine {
             .map_err(|e| MlsError::Storage(e.to_string()))?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS openmls_identity (
-                id INTEGER PRIMARY KEY CHECK (id = 1), device BLOB NOT NULL, public_key BLOB NOT NULL
+                id INTEGER PRIMARY KEY CHECK (id = 1), record BLOB NOT NULL
             ) STRICT",
         )?;
         Ok(())
     }
 
-    fn create_identity(&self, tx: &Transaction, device: &[u8; 16]) -> Result<(), MlsError> {
+    fn create_identity(
+        &self,
+        tx: &Transaction,
+        account: &AccountId,
+        device: &DeviceId,
+    ) -> Result<Vec<u8>, MlsError> {
         let scheme = self.suite.signature_algorithm();
-        let (private, public) = self.crypto.signature_key_gen(scheme).map_err(|e| failed(tx, e))?;
+        let generate = || SignatureKeyPair::generate(&self.crypto, scheme).map_err(|e| failed(tx, e));
+        let (account_keys, device_keys) = (generate()?, generate()?);
+        let mut record = DeviceRecord {
+            scheme: scheme as u16,
+            account: *account,
+            device: *device,
+            account_key: account_keys.to_public_vec(),
+            device_key: device_keys.to_public_vec(),
+            signature: Vec::new(),
+        };
+        record.signature = account_keys
+            .signer(&self.crypto)
+            .sign(&record.signed_part())
+            .map_err(|_| MlsError::Invalid("signing failed".into()))?;
+        let encoded = record.encode();
         tx.execute(
-            "INSERT INTO openmls_identity (id, device, public_key) VALUES (1, ?1, ?2)",
-            (device, &public),
+            "INSERT INTO openmls_identity (id, record) VALUES (1, ?1)",
+            [&encoded],
         )?;
-        SignatureKeyPair::from_raw(scheme, private, public).store(&self.provider(tx).storage)?;
+        let provider = self.provider(tx);
+        account_keys.store(&provider.storage)?;
+        device_keys.store(&provider.storage)?;
+        Ok(encoded)
+    }
+
+    fn delete_identity(&self, tx: &Transaction) -> Result<(), MlsError> {
+        let own = self.own_record(tx)?;
+        let scheme = self.suite.signature_algorithm();
+        for key in [&own.account_key, &own.device_key] {
+            SignatureKeyPair::delete(&self.provider(tx).storage, key, scheme)?;
+        }
+        tx.execute("DELETE FROM openmls_identity", [])?;
         Ok(())
     }
 
@@ -255,11 +330,12 @@ impl MlsEngine for OpenMlsEngine {
         &self,
         tx: &Transaction,
         chat: &ChatId,
-        peer_key_package: &[u8],
-    ) -> Result<Vec<u8>, MlsError> {
+        record: &[u8],
+        key_package: &[u8],
+    ) -> Result<(Vec<u8>, Peer), MlsError> {
         self.must_not_exist(tx, chat)?;
-        let message =
-            MlsMessageIn::tls_deserialize_exact_bytes(peer_key_package).map_err(|e| failed(tx, e))?;
+        let record = self.verified_record(tx, record)?;
+        let message = MlsMessageIn::tls_deserialize_exact_bytes(key_package).map_err(|e| failed(tx, e))?;
         let MlsMessageBodyIn::KeyPackage(package) = message.extract() else {
             return Err(MlsError::Invalid("not a key package".into()));
         };
@@ -269,6 +345,7 @@ impl MlsEngine for OpenMlsEngine {
         if package.ciphersuite() != self.suite {
             return Err(MlsError::Invalid("other cipher suite".into()));
         }
+        belongs_to(package.leaf_node(), &record)?;
 
         let (keys, credential) = self.identity(tx)?;
         let signer = keys.signer(&self.crypto);
@@ -288,10 +365,11 @@ impl MlsEngine for OpenMlsEngine {
             .add_members(&provider, &signer, &[package])
             .map_err(|e| failed(tx, e))?;
         group.merge_pending_commit(&provider).map_err(|e| failed(tx, e))?;
-        bytes(&welcome)
+        Ok((bytes(&welcome)?, record.peer()))
     }
 
-    fn join_chat(&self, tx: &Transaction, welcome: &[u8]) -> Result<ChatId, MlsError> {
+    fn join_chat(&self, tx: &Transaction, welcome: &[u8], record: &[u8]) -> Result<(ChatId, Peer), MlsError> {
+        let record = self.verified_record(tx, record)?;
         let message = MlsMessageIn::tls_deserialize_exact_bytes(welcome).map_err(|e| failed(tx, e))?;
         let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
             return Err(MlsError::Invalid("not a welcome".into()));
@@ -311,9 +389,11 @@ impl MlsEngine for OpenMlsEngine {
         if staged.members().count() != 2 {
             return Err(MlsError::Invalid("a chat has two members".into()));
         }
+        let sender = staged.welcome_sender().map_err(invalid)?;
+        belongs_to(sender, &record)?;
         self.must_not_exist(tx, &chat)?;
         staged.into_group(&provider).map_err(|e| failed(tx, e))?;
-        Ok(chat)
+        Ok((chat, record.peer()))
     }
 
     fn encrypt(&self, tx: &Transaction, chat: &ChatId, plaintext: &[u8]) -> Result<Vec<u8>, MlsError> {
@@ -404,14 +484,14 @@ impl MlsEngine for OpenMlsEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clearito_mls_api::contract::{CHAT, Peer, pair};
+    use clearito_mls_api::contract::{CHAT, Phone, pair};
 
     /// A modified app on the other side sends a commit that does more than renew keys.
     #[test]
     fn membership_changes_are_rejected() {
         let make = || Box::new(OpenMlsEngine::new_0011()) as Box<dyn MlsEngine>;
         let raw = OpenMlsEngine::new_0011();
-        let third = Peer::new(&make, 3).package(false);
+        let third = Phone::new(&make, 3).package(false);
         for add in [true, false] {
             let (mut a, mut b) = pair(&make);
             let commit = a.tx(|_, tx| {

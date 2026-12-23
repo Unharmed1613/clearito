@@ -180,9 +180,9 @@ fn renewal_without_message_confirms(make: Make) {
 fn history_survives_reopen(make: Make) {
     let (mut a, mut b, id) = connected(make);
     let p = a.chat.send(&id, "grüße 👋").unwrap();
-    let (path, device) = (b.path(), b.chat.device_id());
+    let (path, device) = (b.path(), b.chat.registration().unwrap());
     b.chat = clearito_chat::ChatEngine::open(&path, &common::KEY, make()).unwrap();
-    assert_eq!(b.chat.device_id(), device);
+    assert_eq!(b.chat.registration().unwrap(), device);
     b.reads(&p, "grüße 👋");
     assert_eq!(b.texts(&id), ["hello", "hi", "grüße 👋"]);
     let mine: Vec<bool> = b.chat.history(&id).unwrap().iter().map(|m| m.mine).collect();
@@ -196,6 +196,7 @@ fn chat_with_unknown_id_is_refused(make: Make) {
     let p = Packet::decode(&a.chat.send(&id, "x").unwrap()).unwrap();
     let without_welcome = Packet {
         welcome: None,
+        record: None,
         ..p.clone()
     };
     assert!(matches!(

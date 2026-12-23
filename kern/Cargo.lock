@@ -444,6 +444,8 @@ version = "0.1.0"
 dependencies = [
  "clearito-mls-api",
  "clearito-mls-openmls",
+ "clearito-wire",
+ "ed25519-dalek",
  "getrandom",
  "rusqlite",
  "sha2",
@@ -456,9 +458,8 @@ name = "clearito-ffi"
 version = "0.1.0"
 dependencies = [
  "clearito-chat",
- "clearito-measure",
- "clearito-mls-api",
  "clearito-mls-openmls",
+ "clearito-wire",
  "tempfile",
  "uniffi",
 ]
@@ -478,6 +479,7 @@ dependencies = [
 name = "clearito-mls-api"
 version = "0.1.0"
 dependencies = [
+ "clearito-wire",
  "rusqlite",
  "tempfile",
 ]

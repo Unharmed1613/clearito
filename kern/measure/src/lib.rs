@@ -10,6 +10,7 @@ use rusqlite::{Connection, Transaction};
 struct Device<'a> {
     mls: &'a dyn MlsEngine,
     db: Connection,
+    record: Vec<u8>,
 }
 
 impl<'a> Device<'a> {
@@ -21,8 +22,12 @@ impl<'a> Device<'a> {
         }
         let mut db = db::open(&path, &[3; 32]).map_err(|e| MlsError::Storage(e.to_string()))?;
         mls.migrate(&mut db)?;
-        let mut device = Self { mls, db };
-        device.run(|mls, tx| mls.create_identity(tx, &[id; 16]))?;
+        let mut device = Self {
+            mls,
+            db,
+            record: Vec::new(),
+        };
+        device.record = device.run(|mls, tx| mls.create_identity(tx, &[id; 16], &[id; 16]))?;
         Ok(device)
     }
 
@@ -70,8 +75,12 @@ pub fn measure(mls: &dyn MlsEngine, dir: &Path, runs: usize) -> Result<String, M
             .timed(&mut package, |mls, tx| mls.key_packages(tx, 1, false))?
             .remove(0);
         package_size = key_package.len();
-        welcome = a.timed(&mut start, |mls, tx| mls.start_chat(tx, &chat, &key_package))?;
-        b.timed(&mut join, |mls, tx| mls.join_chat(tx, &welcome))?;
+        welcome = a
+            .timed(&mut start, |mls, tx| {
+                mls.start_chat(tx, &chat, &b.record, &key_package)
+            })?
+            .0;
+        b.timed(&mut join, |mls, tx| mls.join_chat(tx, &welcome, &a.record))?;
     }
 
     // Message ids take 16 bytes, see the chat engine.
@@ -101,9 +110,10 @@ pub fn measure(mls: &dyn MlsEngine, dir: &Path, runs: usize) -> Result<String, M
     let packet = |welcome: Option<&Vec<u8>>, renewal: Option<&Vec<u8>>, message: &Vec<u8>| {
         let message = Some(message.clone());
         Packet {
-            version: 1,
+            version: clearito_chat::PACKET_VERSION,
             chat,
             welcome: welcome.cloned(),
+            record: welcome.map(|_| a.record.clone()),
             renewal: renewal.cloned(),
             message,
         }
@@ -113,7 +123,9 @@ pub fn measure(mls: &dyn MlsEngine, dir: &Path, runs: usize) -> Result<String, M
     let mut out = format!("## {}\n\n| Size | Bytes |\n| --- | ---: |\n", mls.name());
     for (name, size) in [
         ("key package", package_size),
+        ("device record", a.record.len()),
         ("welcome", welcome.len()),
+        ("welcome + device record", welcome.len() + a.record.len()),
         ("renewal", commit.len()),
         ("message, 20 characters", short.len()),
         ("message, 4000 characters", long.len()),

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use clearito_chat::{ChatEngine, Event};
+use clearito_chat::{AccountState, ChatEngine, Event};
 use clearito_mls_api::{ChatId, MlsEngine};
 use tempfile::TempDir;
 
@@ -16,8 +16,17 @@ pub struct Phone {
 impl Phone {
     pub fn new(make: Make) -> Phone {
         let dir = tempfile::tempdir().unwrap();
-        let chat = ChatEngine::open(&dir.path().join("c.db"), &KEY, make()).unwrap();
+        let mut chat = ChatEngine::open(&dir.path().join("c.db"), &KEY, make()).unwrap();
+        chat.prepare_account(None).unwrap();
+        chat.set_account_state(AccountState::Active).unwrap();
         Phone { dir, chat }
+    }
+
+    /// Starts a chat with the other phone, which does not know about it yet.
+    pub fn starts_with(&mut self, other: &mut Phone) -> ChatId {
+        let package = other.chat.key_packages(1, false).unwrap().remove(0);
+        let record = other.chat.registration().unwrap().record;
+        self.chat.start(&record, &package).unwrap()
     }
 
     #[allow(dead_code)]
@@ -48,8 +57,7 @@ impl Phone {
 /// A has started a chat with B, but B has not received anything yet.
 pub fn started(make: Make) -> (Phone, Phone, ChatId) {
     let (mut a, mut b) = (Phone::new(make), Phone::new(make));
-    let package = b.chat.key_packages(1, false).unwrap().remove(0);
-    let id = a.chat.start(&package).unwrap();
+    let id = a.starts_with(&mut b);
     (a, b, id)
 }
 

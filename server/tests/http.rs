@@ -149,9 +149,11 @@ fn rejects_malformed_device_ids() {
 }
 
 fn open(dir: &tempfile::TempDir, name: &str, mls: Box<dyn MlsEngine>) -> (ChatEngine, String) {
-    let chat = ChatEngine::open(&dir.path().join(name), &[1; 32], mls).unwrap();
+    let mut chat = ChatEngine::open(&dir.path().join(name), &[1; 32], mls).unwrap();
     let device = chat
-        .device_id()
+        .prepare_account(None)
+        .unwrap()
+        .device
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
@@ -179,7 +181,9 @@ fn second_chat_uses_the_last_resort(make: fn() -> Box<dyn MlsEngine>) {
         let (mut a, a_id) = open(&dir, name, make());
         let package = server.take(&b_id).unwrap();
         assert_eq!(package == last, name == "c");
-        let chat = a.start(&package).unwrap();
+        let chat = a
+            .start(&b.registration().unwrap().record, &package)
+            .unwrap();
         server.push(&b_id, &a.send(&chat, "hello").unwrap());
         assert!(matches!(
             &fetch(&server, &mut b, &b_id)[..],

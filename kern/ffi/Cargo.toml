@@ -11,9 +11,8 @@ crate-type = ["cdylib", "lib"]
 
 [dependencies]
 clearito-chat.workspace = true
-clearito-measure.workspace = true
-clearito-mls-api.workspace = true
 clearito-mls-openmls.workspace = true
+clearito-wire.workspace = true
 uniffi.workspace = true
 
 [dev-dependencies]

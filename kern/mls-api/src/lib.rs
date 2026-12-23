@@ -11,8 +11,11 @@ use rusqlite::{Connection, Transaction};
 #[cfg(feature = "contract")]
 pub mod contract;
 mod header;
+mod record;
 
+pub use clearito_wire::{AccountId, DeviceId};
 pub use header::{ContentType, Header};
+pub use record::{DeviceRecord, Peer};
 
 /// Doubles as the MLS group id.
 pub type ChatId = [u8; 16];
@@ -60,21 +63,31 @@ pub trait MlsEngine: Send + Sync {
     /// Library and cipher suite.
     fn name(&self) -> &'static str;
     fn migrate(&self, db: &mut Connection) -> Result<(), MlsError>;
-    fn create_identity(&self, tx: &Transaction, device: &[u8; 16]) -> Result<(), MlsError>;
+    /// Creates the account key and the device key and returns the encoded [`DeviceRecord`].
+    fn create_identity(
+        &self,
+        tx: &Transaction,
+        account: &AccountId,
+        device: &DeviceId,
+    ) -> Result<Vec<u8>, MlsError>;
+    /// Forgets the keys from `create_identity`, for a registration that was never completed.
+    fn delete_identity(&self, tx: &Transaction) -> Result<(), MlsError>;
     fn key_packages(
         &self,
         tx: &Transaction,
         count: usize,
         last_resort: bool,
     ) -> Result<Vec<Vec<u8>>, MlsError>;
-    /// Returns the welcome for the other device.
+    /// Returns the welcome for the other device. `record` has to vouch for the key package.
     fn start_chat(
         &self,
         tx: &Transaction,
         chat: &ChatId,
-        peer_key_package: &[u8],
-    ) -> Result<Vec<u8>, MlsError>;
-    fn join_chat(&self, tx: &Transaction, welcome: &[u8]) -> Result<ChatId, MlsError>;
+        record: &[u8],
+        key_package: &[u8],
+    ) -> Result<(Vec<u8>, Peer), MlsError>;
+    /// `record` has to vouch for the device that sent the welcome.
+    fn join_chat(&self, tx: &Transaction, welcome: &[u8], record: &[u8]) -> Result<(ChatId, Peer), MlsError>;
     fn encrypt(&self, tx: &Transaction, chat: &ChatId, plaintext: &[u8]) -> Result<Vec<u8>, MlsError>;
     fn decrypt(&self, tx: &Transaction, chat: &ChatId, message: &[u8]) -> Result<Decrypted, MlsError>;
     /// Returns the commit. The own state moves on to the next round at once.

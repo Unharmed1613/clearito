@@ -21,6 +21,8 @@ required-features = ["crash-points"]
 [dependencies]
 clearito-mls-api.workspace = true
 clearito-mls-openmls = { workspace = true, optional = true }
+clearito-wire.workspace = true
+ed25519-dalek.workspace = true
 getrandom.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true

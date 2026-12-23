@@ -11,5 +11,6 @@ publish.workspace = true
 contract = ["dep:tempfile", "rusqlite/hooks"]
 
 [dependencies]
+clearito-wire.workspace = true
 rusqlite.workspace = true
 tempfile = { workspace = true, optional = true }

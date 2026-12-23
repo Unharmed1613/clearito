@@ -6,28 +6,45 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use rusqlite::{Connection, Transaction};
 use tempfile::TempDir;
 
-use crate::{ChatId, Decrypted, MlsEngine, MlsError};
+use crate::{ChatId, Decrypted, DeviceRecord, MlsEngine, MlsError, Peer};
 
 pub type Make<'a> = &'a dyn Fn() -> Box<dyn MlsEngine>;
 
 pub const CHAT: ChatId = [9; 16];
 
 /// One device with its own database, also for tests that are specific to one library.
-pub struct Peer {
+pub struct Phone {
     dir: TempDir,
     db: Connection,
     mls: Box<dyn MlsEngine>,
+    pub record: Vec<u8>,
 }
 
-impl Peer {
-    pub fn new(make: Make, device: u8) -> Peer {
+impl Phone {
+    /// `n` stands for both the account and the device.
+    pub fn new(make: Make, n: u8) -> Phone {
         let dir = tempfile::tempdir().unwrap();
         let mut db = Connection::open(dir.path().join("mls.db")).unwrap();
         let mls = make();
         mls.migrate(&mut db).unwrap();
-        let mut peer = Peer { dir, db, mls };
-        peer.tx(|mls, tx| mls.create_identity(tx, &[device; 16])).unwrap();
-        peer
+        let mut phone = Phone {
+            dir,
+            db,
+            mls,
+            record: Vec::new(),
+        };
+        phone.create_identity(n, n);
+        phone
+    }
+
+    fn create_identity(&mut self, account: u8, device: u8) {
+        self.record = self
+            .tx(|mls, tx| mls.create_identity(tx, &[account; 16], &[device; 16]))
+            .unwrap();
+    }
+
+    fn peer(&self) -> Peer {
+        DeviceRecord::decode(&self.record).unwrap().peer()
     }
 
     /// Commits even after an error: a failed call must not have written anything harmful.
@@ -36,6 +53,17 @@ impl Peer {
         let out = f(&*self.mls, &tx);
         tx.commit().unwrap();
         out
+    }
+
+    /// Like a real caller: rolls back after an error.
+    fn tx_or_undo<T>(
+        &mut self,
+        f: impl FnOnce(&dyn MlsEngine, &Transaction) -> Result<T, MlsError>,
+    ) -> Result<T, MlsError> {
+        let tx = self.db.transaction().unwrap();
+        let out = f(&*self.mls, &tx)?;
+        tx.commit().unwrap();
+        Ok(out)
     }
 
     fn reopen(&mut self, make: Make) {
@@ -77,11 +105,17 @@ impl Peer {
 }
 
 /// Two devices that share the chat [`CHAT`].
-pub fn pair(make: Make) -> (Peer, Peer) {
-    let (mut a, mut b) = (Peer::new(make, 1), Peer::new(make, 2));
+pub fn pair(make: Make) -> (Phone, Phone) {
+    let (mut a, mut b) = (Phone::new(make, 1), Phone::new(make, 2));
     let package = b.package(false);
-    let welcome = a.tx(|mls, tx| mls.start_chat(tx, &CHAT, &package)).unwrap();
-    assert_eq!(b.tx(|mls, tx| mls.join_chat(tx, &welcome)).unwrap(), CHAT);
+    let welcome = a
+        .tx(|mls, tx| mls.start_chat(tx, &CHAT, &b.record, &package))
+        .unwrap()
+        .0;
+    assert_eq!(
+        b.tx(|mls, tx| mls.join_chat(tx, &welcome, &a.record)).unwrap().0,
+        CHAT
+    );
     (a, b)
 }
 
@@ -218,11 +252,12 @@ pub fn garbage_changes_nothing(make: Make) {
             "commit variant {i}"
         );
         assert!(
-            b.tx(|mls, tx| mls.join_chat(tx, m)).is_err(),
+            b.tx(|mls, tx| mls.join_chat(tx, m, &a.record)).is_err(),
             "welcome variant {i}"
         );
         assert!(
-            b.tx(|mls, tx| mls.start_chat(tx, &[8; 16], m)).is_err(),
+            b.tx(|mls, tx| mls.start_chat(tx, &[8; 16], &a.record, m))
+                .is_err(),
             "package variant {i}"
         );
     }
@@ -256,10 +291,11 @@ pub fn wrong_kind_is_rejected(make: Make) {
 
 pub fn foreign_message_is_rejected(make: Make) {
     let (mut a, mut b) = pair(make);
-    let mut c = Peer::new(make, 3);
+    let mut c = Phone::new(make, 3);
     let package = c.package(false);
     let other: ChatId = [4; 16];
-    a.tx(|mls, tx| mls.start_chat(tx, &other, &package)).unwrap();
+    a.tx(|mls, tx| mls.start_chat(tx, &other, &c.record, &package))
+        .unwrap();
     let m = a.tx(|mls, tx| mls.encrypt(tx, &other, b"not for b")).unwrap();
     assert!(b.decrypt(&m).is_err());
     let m = a.encrypt("for b");
@@ -267,14 +303,17 @@ pub fn foreign_message_is_rejected(make: Make) {
 }
 
 pub fn package_works_once_but_last_resort_twice(make: Make) {
-    let mut b = Peer::new(make, 2);
+    let mut b = Phone::new(make, 2);
     for (last_resort, expected) in [(false, [true, false]), (true, [true, true])] {
         let package = b.package(last_resort);
         for (i, works) in expected.into_iter().enumerate() {
             let chat = [i as u8 + 10 * last_resort as u8; 16];
-            let mut a = Peer::new(make, 1);
-            let welcome = a.tx(|mls, tx| mls.start_chat(tx, &chat, &package)).unwrap();
-            let joined = b.tx(|mls, tx| mls.join_chat(tx, &welcome));
+            let mut a = Phone::new(make, 1);
+            let welcome = a
+                .tx(|mls, tx| mls.start_chat(tx, &chat, &b.record, &package))
+                .unwrap()
+                .0;
+            let joined = b.tx(|mls, tx| mls.join_chat(tx, &welcome, &a.record));
             assert_eq!(
                 joined.is_ok(),
                 works,
@@ -294,10 +333,19 @@ pub fn package_works_once_but_last_resort_twice(make: Make) {
 pub fn existing_chat_is_not_replaced(make: Make) {
     let (mut a, mut b) = pair(make);
     let package = b.package(false);
-    let mut mallory = Peer::new(make, 6);
-    let welcome = mallory.tx(|mls, tx| mls.start_chat(tx, &CHAT, &package)).unwrap();
-    assert!(b.tx(|mls, tx| mls.join_chat(tx, &welcome)).is_err());
-    assert!(a.tx(|mls, tx| mls.start_chat(tx, &CHAT, &package)).is_err());
+    let mut mallory = Phone::new(make, 6);
+    let welcome = mallory
+        .tx(|mls, tx| mls.start_chat(tx, &CHAT, &b.record, &package))
+        .unwrap()
+        .0;
+    assert!(
+        b.tx(|mls, tx| mls.join_chat(tx, &welcome, &mallory.record))
+            .is_err()
+    );
+    assert!(
+        a.tx(|mls, tx| mls.start_chat(tx, &CHAT, &b.record, &package))
+            .is_err()
+    );
     let m = a.encrypt("same chat");
     b.reads(&m, "same chat");
 }
@@ -344,7 +392,7 @@ pub fn long_messages_and_padding(make: Make) {
     );
 }
 
-impl Peer {
+impl Phone {
     /// Runs `work` again and again, and each time the database stops working a little later, until
     /// it gets through. Nothing is saved.
     fn fails_with_storage_error<T: std::fmt::Debug>(
@@ -379,13 +427,21 @@ impl Peer {
 
 /// A full disk is temporary, a forged message is not. Mixing them up would lose messages.
 pub fn database_errors_are_recognized(make: Make) {
-    let (mut a, mut b) = (Peer::new(make, 1), Peer::new(make, 2));
+    let (mut a, mut b) = (Phone::new(make, 1), Phone::new(make, 2));
     let package = b.package(false);
+    b.fails_with_storage_error("delete identity", |mls, tx| mls.delete_identity(tx));
+    b.fails_with_storage_error("identity", |mls, tx| {
+        mls.delete_identity(tx)?;
+        mls.create_identity(tx, &[2; 16], &[3; 16])
+    });
     b.fails_with_storage_error("key package", |mls, tx| mls.key_packages(tx, 1, true));
-    a.fails_with_storage_error("start", |mls, tx| mls.start_chat(tx, &CHAT, &package));
-    let welcome = a.tx(|mls, tx| mls.start_chat(tx, &CHAT, &package)).unwrap();
-    b.fails_with_storage_error("join", |mls, tx| mls.join_chat(tx, &welcome));
-    b.tx(|mls, tx| mls.join_chat(tx, &welcome)).unwrap();
+    a.fails_with_storage_error("start", |mls, tx| mls.start_chat(tx, &CHAT, &b.record, &package));
+    let welcome = a
+        .tx(|mls, tx| mls.start_chat(tx, &CHAT, &b.record, &package))
+        .unwrap()
+        .0;
+    b.fails_with_storage_error("join", |mls, tx| mls.join_chat(tx, &welcome, &a.record));
+    b.tx(|mls, tx| mls.join_chat(tx, &welcome, &a.record)).unwrap();
 
     a.fails_with_storage_error("encrypt", |mls, tx| mls.encrypt(tx, &CHAT, b"x"));
     let message = a.encrypt("kept");
@@ -401,6 +457,114 @@ pub fn database_errors_are_recognized(make: Make) {
     b.reads(&message, "kept");
 }
 
+pub fn peer_is_reported(make: Make) {
+    let (mut a, mut b) = (Phone::new(make, 1), Phone::new(make, 2));
+    let package = b.package(false);
+    let (welcome, peer) = a
+        .tx(|mls, tx| mls.start_chat(tx, &CHAT, &b.record, &package))
+        .unwrap();
+    assert_eq!((peer.account, peer.device), ([2; 16], [2; 16]));
+    assert_eq!(peer, b.peer());
+    let (_, peer) = b.tx(|mls, tx| mls.join_chat(tx, &welcome, &a.record)).unwrap();
+    assert_eq!((peer.account, peer.device), ([1; 16], [1; 16]));
+    assert_eq!(peer, a.peer());
+    assert_ne!(a.peer().account_key, b.peer().account_key);
+}
+
+/// Tries `record` for both sides of a new chat between accounts 1 and 2, then the real ones.
+fn only_the_real_record_works(make: Make, what: &str, forge: impl Fn(&Phone) -> Vec<Vec<u8>>) {
+    let (mut a, mut b) = (Phone::new(make, 1), Phone::new(make, 2));
+    let package = b.package(false);
+    for (i, record) in forge(&b).iter().enumerate() {
+        let result = a.tx_or_undo(|mls, tx| mls.start_chat(tx, &CHAT, record, &package));
+        assert!(
+            matches!(result, Err(MlsError::Invalid(_))),
+            "{what} {i}, start: {result:?}"
+        );
+    }
+    let started = a.tx(|mls, tx| mls.start_chat(tx, &CHAT, &b.record, &package));
+    let welcome = started.unwrap().0;
+    for (i, record) in forge(&a).iter().enumerate() {
+        let result = b.tx_or_undo(|mls, tx| mls.join_chat(tx, &welcome, record));
+        assert!(
+            matches!(result, Err(MlsError::Invalid(_))),
+            "{what} {i}, join: {result:?}"
+        );
+    }
+    b.tx(|mls, tx| mls.join_chat(tx, &welcome, &a.record)).unwrap();
+    let m = a.encrypt("works");
+    b.reads(&m, "works");
+}
+
+pub fn swapped_account_key_is_rejected(make: Make) {
+    let mallory = DeviceRecord::decode(&Phone::new(make, 6).record).unwrap();
+    only_the_real_record_works(make, "swapped", |phone| {
+        let real = DeviceRecord::decode(&phone.record).unwrap();
+        let mut key_only = real.clone();
+        key_only.account_key = mallory.account_key.clone();
+        let mut with_signature = key_only.clone();
+        with_signature.signature = mallory.signature.clone();
+        let mut other_scheme = real;
+        other_scheme.scheme ^= 1;
+        [key_only, with_signature, other_scheme]
+            .map(|r| r.encode())
+            .into()
+    });
+}
+
+/// A genuine record, but for another device or another account.
+pub fn record_of_other_device_is_rejected(make: Make) {
+    let other = Phone::new(make, 6).record;
+    only_the_real_record_works(make, "other device", |_| vec![other.clone()]);
+}
+
+pub fn damaged_record_changes_nothing(make: Make) {
+    only_the_real_record_works(make, "damaged", |phone| {
+        let real = &phone.record;
+        let mut bad = vec![
+            vec![],
+            real[..real.len() / 2].to_vec(),
+            [&real[..], &[0]].concat(),
+        ];
+        bad.extend((0..real.len()).step_by(50).map(|i| {
+            let mut m = real.clone();
+            m[i] ^= 0x55;
+            m
+        }));
+        bad
+    });
+}
+
+pub fn own_account_is_rejected(make: Make) {
+    let (mut a, mut b) = (Phone::new(make, 1), Phone::new(make, 2));
+    let package = b.package(false);
+    let started = a.tx(|mls, tx| mls.start_chat(tx, &CHAT, &b.record, &package));
+    let welcome = started.unwrap().0;
+    // B becomes another device of account 1.
+    b.tx(|mls, tx| mls.delete_identity(tx)).unwrap();
+    b.create_identity(1, 9);
+    let joined = b.tx_or_undo(|mls, tx| mls.join_chat(tx, &welcome, &a.record));
+    assert_eq!(joined, Err(MlsError::Invalid("chat with the own account".into())));
+    let package = b.package(false);
+    let started = a.tx_or_undo(|mls, tx| mls.start_chat(tx, &[8; 16], &b.record, &package));
+    assert_eq!(
+        started,
+        Err(MlsError::Invalid("chat with the own account".into()))
+    );
+}
+
+pub fn identity_can_be_replaced(make: Make) {
+    let mut a = Phone::new(make, 1);
+    let old = a.record.clone();
+    a.tx(|mls, tx| mls.delete_identity(tx)).unwrap();
+    let package = a.tx(|mls, tx| mls.key_packages(tx, 1, false));
+    assert!(matches!(package, Err(MlsError::Invalid(_))), "{package:?}");
+    a.create_identity(1, 1);
+    let [old, new] = [&old, &a.record].map(|r| DeviceRecord::decode(r).unwrap());
+    assert_ne!(old.account_key, new.account_key);
+    assert_ne!(old.device_key, new.device_key);
+}
+
 /// Declares one `#[test]` per contract test, so they run in parallel and fail separately.
 #[macro_export]
 macro_rules! contract_tests {
@@ -412,7 +576,9 @@ macro_rules! contract_tests {
             rollback_restores_state garbage_changes_nothing wrong_kind_is_rejected
             foreign_message_is_rejected package_works_once_but_last_resort_twice
             existing_chat_is_not_replaced state_survives_reopen delete_removes_keys
-            long_messages_and_padding database_errors_are_recognized);
+            long_messages_and_padding database_errors_are_recognized
+            peer_is_reported swapped_account_key_is_rejected record_of_other_device_is_rejected
+            damaged_record_changes_nothing own_account_is_rejected identity_can_be_replaced);
     };
     (@each $make:expr; $($name:ident)*) => {
         $(#[test] fn $name() { $crate::contract::$name(&|| Box::new($make)); })*

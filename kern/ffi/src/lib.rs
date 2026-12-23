@@ -5,9 +5,17 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use clearito_chat::{ChatEngine, ChatError};
-use clearito_mls_api::MlsEngine;
+use clearito_mls_openmls::OpenMlsEngine;
+use clearito_wire::api::{from_hex, to_hex};
 
 uniffi::setup_scaffolding!();
+
+const DATABASE: &str = "clearito.db";
+
+/// The cipher suite of every chat. Changing it makes existing databases unreadable.
+fn new_engine() -> OpenMlsEngine {
+    OpenMlsEngine::new_0020()
+}
 
 #[derive(Debug, uniffi::Error)]
 #[uniffi(flat_error)]
@@ -74,59 +82,144 @@ impl From<clearito_chat::Event> for Event {
     }
 }
 
-fn hex(bytes: &[u8; 16]) -> String {
-    format!("{:032x}", u128::from_be_bytes(*bytes))
+fn hex(id: &[u8; 16]) -> String {
+    to_hex(id)
 }
 
 fn unhex(text: &str) -> Result<[u8; 16], KernError> {
-    if text.len() != 32 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(failed("not an id"));
-    }
-    Ok(u128::from_str_radix(text, 16).map_err(failed)?.to_be_bytes())
+    from_hex(text).ok_or_else(|| failed("not an id"))
 }
 
-fn library(name: &str) -> Result<Box<dyn MlsEngine>, KernError> {
-    match name {
-        "openmls-0020" => Ok(Box::new(clearito_mls_openmls::OpenMlsEngine::new_0020())),
-        "openmls-0011" => Ok(Box::new(clearito_mls_openmls::OpenMlsEngine::new_0011())),
-        _ => Err(failed(format!("unknown library {name}"))),
-    }
-}
-
+/// One per process. Holds the account, the chats and every private key.
 #[derive(uniffi::Object)]
-pub struct TestChat(Mutex<ChatEngine>);
+pub struct Core(Mutex<ChatEngine>);
 
-impl TestChat {
+impl Core {
     fn engine(&self) -> MutexGuard<'_, ChatEngine> {
         // The engine keeps no state in memory that a panic could have left half done.
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AccountState {
+    None,
+    /// Keys exist, but the server has not confirmed them.
+    Pending,
+    Active,
+    /// Another phone uses the account now.
+    Replaced,
+    Deleted,
+    /// The server does not know the account.
+    Unknown,
+}
+
+macro_rules! same_states {
+    ($($state:ident)*) => {
+        impl From<clearito_chat::AccountState> for AccountState {
+            fn from(state: clearito_chat::AccountState) -> Self {
+                match state { $(clearito_chat::AccountState::$state => AccountState::$state,)* }
+            }
+        }
+        impl From<AccountState> for clearito_chat::AccountState {
+            fn from(state: AccountState) -> Self {
+                match state { $(AccountState::$state => clearito_chat::AccountState::$state,)* }
+            }
+        }
+    };
+}
+same_states! { None Pending Active Replaced Deleted Unknown }
+
+/// What the server gets to know when an account is created or recovered.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Registration {
+    pub account: String,
+    pub device: String,
+    pub login_key: Vec<u8>,
+    pub record: Vec<u8>,
+}
+
+impl From<clearito_chat::Registration> for Registration {
+    fn from(r: clearito_chat::Registration) -> Self {
+        Registration {
+            account: hex(&r.account),
+            device: hex(&r.device),
+            login_key: r.login_key.into(),
+            record: r.record,
+        }
+    }
+}
+
+/// The other side of a chat.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Peer {
+    pub account: String,
+    pub device: String,
+    pub account_key: Vec<u8>,
+}
+
 #[uniffi::export]
-impl TestChat {
-    /// Each library gets its own database in `dir`.
+impl Core {
+    /// Opens or creates the database in `dir`. `key` has 32 bytes.
     #[uniffi::constructor]
-    pub fn open(dir: String, key: Vec<u8>, engine: String) -> Result<Self, KernError> {
+    pub fn open(dir: String, key: Vec<u8>) -> Result<Self, KernError> {
         let key = key.try_into().map_err(|_| failed("the key needs 32 bytes"))?;
-        let path = Path::new(&dir).join(format!("{engine}.db"));
+        let path = Path::new(&dir).join(DATABASE);
         Ok(Self(Mutex::new(ChatEngine::open(
             &path,
             &key,
-            library(&engine)?,
+            Box::new(new_engine()),
         )?)))
     }
 
-    pub fn device_id(&self) -> String {
-        hex(&self.engine().device_id())
+    pub fn account_state(&self) -> Result<AccountState, KernError> {
+        Ok(self.engine().account_state()?.into())
+    }
+
+    /// Creates new keys, for a new account or for `existing` after a recovery.
+    pub fn prepare_account(&self, existing: Option<String>) -> Result<Registration, KernError> {
+        let existing = existing.map(|id| unhex(&id)).transpose()?;
+        Ok(self.engine().prepare_account(existing)?.into())
+    }
+
+    pub fn registration(&self) -> Result<Registration, KernError> {
+        Ok(self.engine().registration()?.into())
+    }
+
+    pub fn set_account_state(&self, state: AccountState) -> Result<(), KernError> {
+        Ok(self.engine().set_account_state(state.into())?)
+    }
+
+    pub fn sign_login(&self, nonce: Vec<u8>) -> Result<Vec<u8>, KernError> {
+        let nonce = nonce.try_into().map_err(|_| failed("the nonce needs 32 bytes"))?;
+        Ok(self.engine().sign_login(&nonce)?.into())
+    }
+
+    /// Returns the name as it was stored, without invisible characters.
+    pub fn set_name(&self, name: String) -> Result<String, KernError> {
+        Ok(self.engine().set_name(&name)?)
+    }
+
+    pub fn name(&self) -> Result<Option<String>, KernError> {
+        Ok(self.engine().name()?)
     }
 
     pub fn key_packages(&self, count: u32, last_resort: bool) -> Result<Vec<Vec<u8>>, KernError> {
         Ok(self.engine().key_packages(count as usize, last_resort)?)
     }
 
-    pub fn start(&self, peer_key_package: Vec<u8>) -> Result<String, KernError> {
-        Ok(hex(&self.engine().start(&peer_key_package)?))
+    /// `record` and `key_package` as the server handed them out.
+    pub fn start(&self, record: Vec<u8>, key_package: Vec<u8>) -> Result<String, KernError> {
+        Ok(hex(&self.engine().start(&record, &key_package)?))
+    }
+
+    pub fn peer(&self, chat: String) -> Result<Peer, KernError> {
+        let peer = self.engine().peer(&unhex(&chat)?)?;
+        Ok(Peer {
+            account: hex(&peer.account),
+            device: hex(&peer.device),
+            account_key: peer.account_key,
+        })
     }
 
     pub fn send(&self, chat: String, text: String) -> Result<Vec<u8>, KernError> {
@@ -155,12 +248,6 @@ impl TestChat {
     }
 }
 
-/// Measures one library with temporary databases in `dir`. Takes a while.
-#[uniffi::export]
-pub fn measure(dir: String, engine: String, runs: u32) -> Result<String, KernError> {
-    clearito_measure::measure(&*library(&engine)?, Path::new(&dir), runs.max(1) as usize).map_err(failed)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,42 +267,40 @@ mod tests {
         }
     }
 
+    fn open(dir: &tempfile::TempDir) -> Core {
+        let core = Core::open(dir.path().to_str().unwrap().into(), vec![1; 32]).unwrap();
+        core.prepare_account(None).unwrap();
+        core.set_account_state(AccountState::Active).unwrap();
+        core
+    }
+
+    fn start(a: &Core, b: &Core) -> String {
+        let package = b.key_packages(1, false).unwrap().remove(0);
+        a.start(b.registration().unwrap().record, package).unwrap()
+    }
+
     #[test]
-    fn every_library_chats_through_the_bindings() {
-        for name in ["openmls-0020", "openmls-0011"] {
-            let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-            let open = |dir: &tempfile::TempDir| {
-                TestChat::open(dir.path().to_str().unwrap().into(), vec![1; 32], name.into()).unwrap()
-            };
-            let (a, b) = (open(&dir_a), open(&dir_b));
-            let package = b.key_packages(1, false).unwrap().remove(0);
-            let chat = a.start(package).unwrap();
-            let events = b.receive(a.send(chat.clone(), "hi".into()).unwrap()).unwrap();
-            assert!(
-                matches!(&events[..], [Event::Joined { .. }, Event::Message { text, .. }] if text == "hi")
-            );
-            assert_eq!(b.history(chat.clone()).unwrap().len(), 1);
-            assert_eq!(a.round(chat.clone()).unwrap(), b.round(chat).unwrap());
-        }
+    fn chats_through_the_bindings() {
+        let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (a, b) = (open(&dir_a), open(&dir_b));
+        let chat = start(&a, &b);
+        let events = b.receive(a.send(chat.clone(), "hi".into()).unwrap()).unwrap();
+        assert!(matches!(&events[..], [Event::Joined { .. }, Event::Message { text, .. }] if text == "hi"));
+        assert_eq!(b.history(chat.clone()).unwrap().len(), 1);
+        let peer = b.peer(chat.clone()).unwrap();
+        assert_eq!(peer.account, a.registration().unwrap().account);
+        assert_eq!(a.round(chat.clone()).unwrap(), b.round(chat).unwrap());
     }
 
     /// The app may only delete a packet from the server if trying again is pointless.
     #[test]
     fn only_temporary_errors_are_worth_another_try() {
         let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let open = |dir: &tempfile::TempDir| {
-            TestChat::open(
-                dir.path().to_str().unwrap().into(),
-                vec![1; 32],
-                "openmls-0011".into(),
-            )
-            .unwrap()
-        };
         let (a, b) = (open(&dir_a), open(&dir_b));
-        let chat = a.start(b.key_packages(1, false).unwrap().remove(0)).unwrap();
+        let chat = start(&a, &b);
         let packet = a.send(chat.clone(), "kept".into()).unwrap();
 
-        let other = clearito_chat::db::open(&dir_b.path().join("openmls-0011.db"), &[1; 32]).unwrap();
+        let other = clearito_chat::db::open(&dir_b.path().join(DATABASE), &[1; 32]).unwrap();
         other.execute_batch("BEGIN IMMEDIATE").unwrap();
         assert!(matches!(b.receive(packet.clone()), Err(KernError::Temporary(_))));
         other.execute_batch("ROLLBACK").unwrap();
@@ -223,17 +308,5 @@ mod tests {
         assert_eq!(b.history(chat).unwrap()[0].text, "kept");
 
         assert!(matches!(b.receive(vec![1, 2, 3]), Err(KernError::Failed(_))));
-    }
-
-    #[test]
-    fn measures_every_library() {
-        for name in ["openmls-0020", "openmls-0011"] {
-            let dir = tempfile::tempdir().unwrap();
-            let table = measure(dir.path().to_str().unwrap().into(), name.into(), 2).unwrap();
-            assert!(
-                table.contains(name) && table.contains("| apply renewal |"),
-                "{table}"
-            );
-        }
     }
 }

@@ -1,20 +1,23 @@
 //! What one device puts into the other device's queue.
 //!
-//! Layout: version (1 byte), chat (16 bytes), then welcome, renewal and message, each as a 4-byte
-//! big-endian length and the bytes. Length 0 means the part is missing. Nothing in a packet is
+//! Layout: version (1 byte), chat (16 bytes), then welcome, device record, renewal
+//! and message, each as a 4-byte big-endian length and the bytes. Length 0 means the part is missing. The
+//! record is there if and only if the welcome is. Nothing in a packet is
 //! trusted before MLS has verified it.
 
 use std::fmt;
 
 use clearito_mls_api::ChatId;
 
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet {
     pub version: u8,
     pub chat: ChatId,
     pub welcome: Option<Vec<u8>>,
+    /// Proves which account the welcome comes from.
+    pub record: Option<Vec<u8>>,
     pub renewal: Option<Vec<u8>>,
     pub message: Option<Vec<u8>>,
 }
@@ -40,7 +43,7 @@ impl Packet {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = vec![self.version];
         out.extend(self.chat);
-        for part in [&self.welcome, &self.renewal, &self.message] {
+        for part in [&self.welcome, &self.record, &self.renewal, &self.message] {
             let part = part.as_deref().unwrap_or_default();
             out.extend(
                 u32::try_from(part.len())
@@ -65,14 +68,15 @@ impl Packet {
             rest = tail;
             Ok((!part.is_empty()).then(|| part.to_vec()))
         };
-        let (welcome, renewal, message) = (part()?, part()?, part()?);
-        if !rest.is_empty() {
+        let (welcome, record, renewal, message) = (part()?, part()?, part()?, part()?);
+        if !rest.is_empty() || welcome.is_some() != record.is_some() {
             return Err(PacketError::Malformed);
         }
         Ok(Packet {
             version,
             chat: *chat,
             welcome,
+            record,
             renewal,
             message,
         })
@@ -88,9 +92,10 @@ mod tests {
         for n in 0..8u8 {
             let part = |bit: u8| (n & bit != 0).then(|| vec![bit; 300]);
             let p = Packet {
-                version: 1,
+                version: VERSION,
                 chat: [n; 16],
                 welcome: part(1),
+                record: part(1),
                 renewal: part(2),
                 message: part(4),
             };
@@ -101,9 +106,10 @@ mod tests {
     #[test]
     fn rejects_damage() {
         let p = Packet {
-            version: 1,
+            version: VERSION,
             chat: [3; 16],
             welcome: None,
+            record: None,
             renewal: None,
             message: Some(vec![1; 9]),
         };
@@ -120,9 +126,17 @@ mod tests {
             Err(PacketError::Malformed)
         );
         assert_eq!(
-            Packet::decode(&[&[2], &good[1..]].concat()),
-            Err(PacketError::UnknownVersion(2))
+            Packet::decode(&[&[1], &good[1..]].concat()),
+            Err(PacketError::UnknownVersion(1))
         );
+        for (welcome, record) in [(Some(vec![1]), None), (None, Some(vec![1]))] {
+            let half = Packet {
+                welcome,
+                record,
+                ..p.clone()
+            };
+            assert_eq!(Packet::decode(&half.encode()), Err(PacketError::Malformed));
+        }
         let huge = [&good[..17], &[0xff; 4]].concat();
         assert_eq!(Packet::decode(&huge), Err(PacketError::Malformed));
     }
