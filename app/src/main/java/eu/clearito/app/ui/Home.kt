@@ -39,7 +39,9 @@ import eu.clearito.app.R
 import eu.clearito.app.data.Account
 import eu.clearito.app.data.AppState
 import eu.clearito.app.data.Step
+import eu.clearito.app.data.Storage
 import eu.clearito.app.data.nextStep
+import eu.clearito.app.data.takeover
 import eu.clearito.app.ui.theme.LocalClearColors
 
 @Composable
@@ -53,18 +55,16 @@ fun App(form: Form) {
                 context.startActivity(Intent(Settings.ACTION_DATE_SETTINGS))
             }
         }
+        LaunchedEffect(step) { form.enter(step) }
         key(step) {
             when (step) {
+                Step.STORAGE -> BrokenStorage(form, state)
                 Step.LOADING -> Unit
                 Step.WELCOME -> Welcome(form)
                 Step.NUMBER -> SetupNumber(form)
                 Step.EXISTING -> state.confirmed?.existing?.let { ExistingAccount(form, it) }
                 Step.CONNECTING -> Connecting(form, state)
-                Step.NAME -> {
-                    // The number, the code and the PIN are not needed any more.
-                    LaunchedEffect(Unit) { form.clear() }
-                    AskName(form)
-                }
+                Step.NAME -> AskName(form)
                 Step.FINDABLE -> AskFindable(form)
                 Step.NOTIFICATIONS -> AskNotifications(form)
                 Step.HOME -> Home(form, state)
@@ -79,13 +79,10 @@ fun App(form: Form) {
 @Composable
 private fun Home(form: Form, state: AppState) {
     val place = form.place
-    // Setup and other screens share the form, so nothing from there may be left.
-    LaunchedEffect(Unit) { if (place == null) form.clear() }
     BackHandler(place != null) { form.go(place?.parent) }
     key(place) { if (place == null) Chats(form, state) else Settings(form, state, place) }
 
-    // A waiting period that this phone has started itself is no attack.
-    val wait = state.status?.waitUntil?.takeIf { it != state.ownWait } ?: return
+    val wait = takeover(state) ?: return
     if (form.seenWait == wait || place == Place.STOP) return
     AlertDialog(
         onDismissRequest = { form.seenWait = wait },
@@ -124,8 +121,13 @@ private fun Chats(form: Form, state: AppState) {
                 Icon(painterResource(R.drawable.ic_more), stringResource(R.string.settings), tint = colors.heading)
             }
         }
-        state.status?.waitUntil?.takeIf { it != state.ownWait }?.let { wait ->
-            Banner(takeoverText(wait), stringResource(R.string.takeover_stop)) { form.go(Place.STOP) }
+        val takeover = takeover(state)
+        val wait = state.status?.waitUntil
+        if (takeover != null) {
+            Banner(takeoverText(takeover), stringResource(R.string.takeover_stop)) { form.go(Place.STOP) }
+        } else if (wait != null) {
+            val time = LocalContext.current.formatTime(wait)
+            Banner(stringResource(R.string.own_wait, time), stringResource(R.string.own_wait_end)) { form.go(Place.STOP) }
         }
         Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) { Body(stringResource(R.string.no_chats)) }
     }
@@ -147,11 +149,22 @@ private fun Deleted(form: Form) = Ended(
     stringResource(R.string.deleted_again),
 )
 
-/** The account is gone from this phone. Going on means to begin with an empty app. */
+@Composable
+private fun BrokenStorage(form: Form, state: AppState) {
+    val title = stringResource(R.string.storage_title)
+    if (state.storage == Storage.UNREADABLE) {
+        Ended(form, title, stringResource(R.string.storage_unreadable), stringResource(R.string.deleted_again))
+        return
+    }
+    Page(title, buttons = { MainButton(stringResource(R.string.try_again), !form.busy) { form.run { poll() } } }) {
+        Body(stringResource(R.string.problem_storage))
+    }
+}
+
+/** The account cannot be used on this phone any more. Going on means to begin with an empty app. */
 @Composable
 private fun Ended(form: Form, title: String, text: String, again: String) {
     var ask by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { form.go(null) }
     Page(title, buttons = { MainButton(again, !form.busy) { ask = true } }) {
         Body(text)
         ProblemText(form.problem)
@@ -171,7 +184,6 @@ private fun Ended(form: Form, title: String, text: String, again: String) {
 
 @Composable
 private fun Unknown(form: Form) {
-    LaunchedEffect(Unit) { form.go(null) }
     ConfirmNumber(
         form,
         stringResource(R.string.unknown_title),

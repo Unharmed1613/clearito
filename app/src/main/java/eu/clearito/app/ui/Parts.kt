@@ -153,6 +153,7 @@ private fun problemText(problem: Problem): String = when (problem) {
             "pin_wrong", "existing_pin_wrong" ->
                 if (left > 0) pluralStringResource(R.plurals.problem_pin_wrong, left, left)
                 else stringResource(R.string.problem_pin_locked)
+            "pin_format" -> stringResource(R.string.problem_pin_format)
             "pin_locked", "existing_pin_locked" -> stringResource(R.string.problem_pin_locked)
             else -> stringResource(R.string.problem_server)
         }

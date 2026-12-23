@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -34,7 +33,7 @@ fun Settings(form: Form, state: AppState, place: Place) {
     val back = { form.go(place.parent) }
     when (place) {
         Place.SETTINGS -> Overview(form, state, back)
-        Place.NAME -> ChangeName(form, state, back)
+        Place.NAME -> ChangeName(form, back)
         Place.FINDABLE -> ChangeFindable(form, state, back)
         Place.NUMBER -> ChangeNumber(form, state, back)
         Place.STOP -> StopTakeover(form, state, back)
@@ -53,7 +52,11 @@ private fun Overview(form: Form, state: AppState, back: () -> Unit) {
     Page(stringResource(R.string.settings), back) {
         Column {
             val name = state.name.orEmpty()
-            Entry(name, stringResource(R.string.name), { form.go(Place.NAME) }) {
+            val changeName = {
+                form.go(Place.NAME)
+                form.name = name
+            }
+            Entry(name, stringResource(R.string.name), changeName) {
                 if (state.id != null && name.isNotEmpty()) Avatar(state.id, name, 48.dp)
             }
             val findable = when (status?.findable) {
@@ -91,8 +94,7 @@ private fun Entry(title: String, value: String?, onClick: () -> Unit, start: @Co
 }
 
 @Composable
-private fun ChangeName(form: Form, state: AppState, back: () -> Unit) {
-    LaunchedEffect(Unit) { form.name = state.name.orEmpty() }
+private fun ChangeName(form: Form, back: () -> Unit) {
     val save = { form.saveName { form.done(R.string.saved) } }
     Page(
         stringResource(R.string.name),

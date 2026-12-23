@@ -110,16 +110,21 @@ fun ChangeNumber(form: Form, state: AppState, back: () -> Unit) = MoveAccount(
 fun StopTakeover(form: Form, state: AppState, back: () -> Unit) = MoveAccount(
     form,
     state,
-    stringResource(R.string.stop_title),
+    stringResource(if (state.ownWait == null) R.string.stop_title else R.string.own_wait_end),
     stringResource(R.string.stop_text),
-    R.string.takeover_stopped,
+    if (state.ownWait == null) R.string.takeover_stopped else R.string.own_wait_ended,
     back,
 )
 
 /** Both are the same step for the server: the account belongs to the confirmed number from now on. */
 @Composable
 private fun MoveAccount(form: Form, state: AppState, title: String, text: String, message: Int, back: () -> Unit) {
-    val hasPin = state.status?.pin == true
+    val hasPin = state.status?.pin
+    if (hasPin == null) {
+        // Otherwise a code would be wasted before it turns out that the PIN is needed.
+        Page(title, back) { ProblemText(Problem.Offline) }
+        return
+    }
     val confirmed = form.confirmed
     if (confirmed == null) {
         ConfirmNumber(form, title, text, back) { number, code ->

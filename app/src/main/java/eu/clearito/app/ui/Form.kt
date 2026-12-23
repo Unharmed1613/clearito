@@ -8,9 +8,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import eu.clearito.app.R
 import eu.clearito.app.data.Account
 import eu.clearito.app.data.ApiException
 import eu.clearito.app.data.Confirmed
+import eu.clearito.app.data.Step
+import eu.clearito.app.data.StorageException
 import java.io.IOException
 import kotlinx.coroutines.launch
 import uniffi.clearito_ffi.germanMobile
@@ -44,6 +47,8 @@ class Form(application: Application) : AndroidViewModel(application) {
     /** The user has seen the warning about this waiting period since the app was opened. */
     var seenWait by mutableStateOf<Long?>(null)
 
+    private var step: Step? = null
+
     /** The number that got the last code, as the server expects it. */
     var sentTo by mutableStateOf<String?>(null)
 
@@ -63,6 +68,8 @@ class Form(application: Application) : AndroidViewModel(application) {
                 problem = Problem.Offline
             } catch (e: ApiException) {
                 problem = Problem.Refused(e.code, e.left, e.retryAfter)
+            } catch (_: StorageException) {
+                problem = Problem.Text(R.string.problem_storage)
             } finally {
                 busy = false
             }
@@ -91,9 +98,20 @@ class Form(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Forgets what was typed in, for example when the screen is left. */
+    /** Another step has begun, so nothing from the last one is needed. Turning the phone is none. */
+    fun enter(step: Step) {
+        if (step == this.step) return
+        this.step = step
+        place = null
+        forget()
+    }
+
     fun clear() {
         problem = null
+        forget()
+    }
+
+    private fun forget() {
         number = ""
         code = ""
         pin = ""

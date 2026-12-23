@@ -87,7 +87,7 @@
     <string name="start_over_text">clearito beginnt leer. Die Chats auf diesem Handy werden endgültig gelöscht.</string>
     <string name="start_over_yes">Löschen und weiter</string>
     <string name="unknown_title">Nummer bestätigen</string>
-    <string name="unknown_text">Der Server kennt dein Konto nicht mehr. Bestätige deine Nummer noch einmal.</string>
+    <string name="unknown_text">Der Server kennt dein Konto nicht mehr. Bestätige deine Nummer noch einmal. Hattest du eine PIN, lege sie danach neu fest.</string>
 
     <!-- Settings -->
     <string name="settings">Einstellungen</string>
@@ -108,7 +108,7 @@
     <string name="other_account_pin">PIN des anderen Kontos</string>
     <string name="other_account_yes">Anderes Konto löschen und weiter</string>
     <string name="other_account_question">Anderes Konto löschen?</string>
-    <string name="pin_text">Mit einer PIN kann niemand dein Konto übernehmen, auch wenn er deine Nummer bekommt. Vergisst du sie, musst du 7 Tage warten.</string>
+    <string name="pin_text">Mit einer PIN muss jemand, der deine Nummer bekommt, 7 Tage warten, bevor er dein Konto übernehmen kann. Öffnest du clearito in dieser Zeit, warnt es dich, und du kannst ihn mit der PIN stoppen. Vergisst du die PIN, musst du auch 7 Tage warten.</string>
     <string name="pin_on">An</string>
     <string name="pin_off">Aus</string>
     <string name="pin_current">Bisherige PIN</string>
@@ -142,4 +142,12 @@
     <!-- Reminder -->
     <string name="reminder_channel">Dein Konto</string>
     <string name="reminder_text">Öffne clearito, sonst wird dein Konto am %1$s gelöscht.</string>
+
+    <string name="own_wait">Du hast angegeben, dass du deine PIN vergessen hast. Ab dem %1$s lässt sich dein Konto ohne sie nutzen.</string>
+    <string name="own_wait_end">Wartezeit beenden</string>
+    <string name="own_wait_ended">Die Wartezeit ist beendet.</string>
+    <string name="pin_saved_waiting">Die PIN ist gespeichert. Die Wartezeit läuft noch.</string>
+    <string name="problem_storage">clearito kann seine Daten nicht lesen oder speichern. Prüfe, ob dein Handy noch freien Speicher hat.</string>
+    <string name="storage_title">Deine Daten lassen sich nicht öffnen</string>
+    <string name="storage_unreadable">Der Schlüssel zu den Daten auf diesem Handy ist verloren, sie sind nicht mehr lesbar. Du kannst neu anfangen und dein Konto mit deiner Nummer zurückholen.</string>
 </resources>

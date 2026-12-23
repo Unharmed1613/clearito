@@ -23,7 +23,22 @@ data class Status(
     val packagesLeft: Int,
 )
 
+/** Whether the encrypted database can be used. */
+enum class Storage {
+    OK,
+
+    /** It did not work this time, for example because the disk is full. */
+    BUSY,
+
+    /** It does not fit its key any more. */
+    UNREADABLE,
+}
+
+/** This phone has asked for a waiting period, but the answer has not come. */
+const val OWN_WAIT_REQUESTED = -1L
+
 data class AppState(
+    val storage: Storage = Storage.OK,
     /** Null until the database is open. */
     val account: AccountState? = null,
     val id: String? = null,
@@ -35,19 +50,24 @@ data class AppState(
     val pendingUncertain: Boolean = false,
     val confirmed: Confirmed? = null,
     val status: Status? = null,
-    /** The waiting period this phone has started itself, because the PIN was forgotten. */
+    /** The waiting period this phone has started itself, or [OWN_WAIT_REQUESTED]. */
     val ownWait: Long? = null,
     val clockWrong: Boolean = false,
     val offline: Boolean = false,
 )
 
-enum class Step { LOADING, WELCOME, NUMBER, EXISTING, CONNECTING, NAME, FINDABLE, NOTIFICATIONS, HOME, REPLACED, DELETED, UNKNOWN }
+enum class Step { STORAGE, LOADING, WELCOME, NUMBER, EXISTING, CONNECTING, NAME, FINDABLE, NOTIFICATIONS, HOME, REPLACED, DELETED, UNKNOWN }
 
 /** Which screen comes next only depends on what is stored, so the app goes on where it was closed. */
-fun nextStep(state: AppState): Step = when (state.account) {
-    null -> Step.LOADING
+fun nextStep(state: AppState): Step = when {
+    state.storage != Storage.OK -> Step.STORAGE
+    state.account == null -> Step.LOADING
+    else -> nextStep(state, state.account)
+}
+
+private fun nextStep(state: AppState, account: AccountState) = when (account) {
     AccountState.NONE, AccountState.PENDING -> when {
-        state.account == AccountState.PENDING && state.pendingUncertain -> Step.CONNECTING
+        account == AccountState.PENDING && state.pendingUncertain -> Step.CONNECTING
         !state.termsAccepted -> Step.WELCOME
         state.confirmed?.existing != null -> Step.EXISTING
         else -> Step.NUMBER
@@ -72,9 +92,17 @@ fun reminderTimes(deletion: Long, zone: ZoneId): List<Long> {
     return listOf(28L, 7L).map { day.minusDays(it).atTime(10, 0).atZone(zone).toEpochSecond() }
 }
 
-fun pinCanBeSaved(pin: String, repeated: String): Boolean =
-    pin.length in 6..12 && pin.all { it in '0'..'9' } && pin == repeated
+fun isPin(text: String): Boolean = text.length in 6..12 && text.all { it in '0'..'9' }
+
+fun pinCanBeSaved(pin: String, repeated: String): Boolean = isPin(pin) && pin == repeated
 
 /** The first [max] digits as 0 to 9, whatever script or separators the keyboard uses. */
 fun digits(input: String, max: Int): String =
     input.mapNotNull { it.digitToIntOrNull() }.take(max).joinToString("")
+
+/** When a stranger could take over the account, if one has started a waiting period. */
+fun takeover(state: AppState): Long? = state.status?.waitUntil?.takeIf { it != state.ownWait }
+
+/** What this phone knows about its own waiting period after the server named the current one. */
+fun ownWaitAfter(own: Long?, server: Long?): Long? =
+    if (own == OWN_WAIT_REQUESTED) server else own?.takeIf { it == server }

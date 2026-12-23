@@ -335,3 +335,34 @@ fn pin_hash_needs_the_secret() {
     s.set_pin(&phone, Some(PIN), Some(PIN))
         .fails(403, "pin_wrong");
 }
+
+/// Calculating the hash takes long enough for the account to move to another phone meanwhile.
+#[test]
+fn a_replaced_phone_changes_nothing_any_more() {
+    for _ in 0..10 {
+        let s = Server::start();
+        let old = s.new_account(N1);
+        let (token, ticket) = (s.token(&old), s.ticket(N1));
+        let replies = at_once(2, |i| match i {
+            0 => s.call("PUT", "/account/pin", &token, json!({ "new": PIN })),
+            _ => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                s.register(&old.successor(), &ticket, "recover", None)
+            }
+        });
+        let worked = replies.iter().filter(|r| r.status == 204).count();
+        assert_eq!(worked, 1, "{replies:?}");
+    }
+}
+
+#[test]
+fn what_cannot_be_a_pin_costs_no_attempt() {
+    let s = Server::start();
+    let phone = with_pin(&s, N1);
+    for _ in 0..6 {
+        s.set_pin(&phone, Some(""), None).fails(403, "pin_required");
+        s.set_pin(&phone, Some("12345"), None)
+            .fails(400, "pin_format");
+    }
+    s.set_pin(&phone, Some(PIN), None).ok();
+}

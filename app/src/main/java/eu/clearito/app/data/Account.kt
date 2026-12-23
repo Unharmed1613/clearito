@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import eu.clearito.app.cancelReminders
 import eu.clearito.app.setReminders
 import java.io.IOException
+import java.security.GeneralSecurityException
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import uniffi.clearito_ffi.AccountState
 import uniffi.clearito_ffi.Core
+import uniffi.clearito_ffi.KernException
 import uniffi.clearito_ffi.Registration
 import uniffi.clearito_ffi.deletionTimeFrom
 
@@ -29,14 +31,18 @@ import uniffi.clearito_ffi.deletionTimeFrom
  * The own account: what is stored on the phone and what the server knows. One instance per process,
  * because the core expects to be the only user of its database.
  *
- * Every function throws [ApiException] or [IOException]. A function goes on when its caller is
+ * Every function throws [ApiException], [IOException] without a connection, or [StorageException]. A function goes on when its caller is
  * cancelled, for example because the screen was turned.
  */
 class Account private constructor(private val context: Context) {
     private val prefs = context.getSharedPreferences("account", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
-    private lateinit var core: Core
+    private var opened: Core? = null
+    private val core get() = checkNotNull(opened)
+
+    /** The server does not know yet that the app was opened. Only this counts as use. */
+    private var openingReported = false
     private var token: String? = null
 
     private val mutableState = MutableStateFlow(AppState())
@@ -44,22 +50,44 @@ class Account private constructor(private val context: Context) {
 
     private suspend fun <T> run(work: () -> T): T = scope.async {
         lock.withLock {
-            if (!::core.isInitialized) open()
-            try {
+            guarded {
+                if (opened == null) open()
                 work()
-            } catch (e: JSONException) {
-                throw IOException("unexpected answer", e)
             }
         }
     }.await()
 
-    private fun open() {
-        if (prefs.getBoolean(WIPING, false)) erase()
-        load()
+    private fun <T> guarded(work: () -> T): T = try {
+        work()
+    } catch (e: JSONException) {
+        throw IOException("unexpected answer", e)
+    } catch (e: KernException) {
+        throw StorageException(unreadable = false, e)
+    } catch (e: GeneralSecurityException) {
+        throw StorageException(unreadable = false, e)
     }
 
-    private fun load() {
-        core = Core.open(context.filesDir.path, DatabaseKey(context).load())
+    private fun open() {
+        try {
+            if (prefs.getBoolean(WIPING, false)) erase()
+            val key = DatabaseKey(context).load()
+            opened = try {
+                Core.open(context.filesDir.path, key)
+            } catch (e: KernException.Failed) {
+                throw StorageException(unreadable = true, e)
+            }
+            show()
+        } catch (e: Exception) {
+            opened?.close()
+            opened = null
+            val unreadable = e is StorageException && e.unreadable
+            mutableState.value = AppState(storage = if (unreadable) Storage.UNREADABLE else Storage.BUSY)
+            throw e as? StorageException ?: StorageException(unreadable = false, e)
+        }
+    }
+
+    /** Fills the state from the database. */
+    private fun show() {
         val account = core.accountState()
         mutableState.value = AppState(
             account = account,
@@ -74,19 +102,21 @@ class Account private constructor(private val context: Context) {
     }
 
     /** The app came to the foreground. */
-    suspend fun opened() = run {
-        connected {
-            authorized("POST", "/account/opened")
-            setReminders(context, deletionTimeFrom(now()))
-            refresh()
-        }
-        registerAgain()
+    suspend fun opened() {
+        openingReported = false
+        poll()
     }
 
     /** Regularly while the app is in the foreground, or when the user wants to try again. */
-    suspend fun poll() = run {
-        connected { refresh() }
-        registerAgain()
+    suspend fun poll() {
+        try {
+            run {
+                connected { refresh() }
+                registerAgain()
+            }
+        } catch (_: StorageException) {
+            // If the database does not open, the state says so. Anything else is tried again later.
+        }
     }
 
     // Setup
@@ -181,13 +211,14 @@ class Account private constructor(private val context: Context) {
         } catch (e: ApiException) {
             mutableState.update { it.copy(pendingUncertain = false, confirmed = it.confirmed?.after(e)) }
             throw e
+        } catch (e: IOException) {
+            mutableState.update { it.copy(offline = true) }
+            throw e
         }
         remember(AccountState.ACTIVE)
-        // The account is ready. What is missing follows when the app is opened or after a minute.
-        connected {
-            setReminders(context, deletionTimeFrom(now()))
-            refresh()
-        }
+        // The account is ready. What is missing follows after a minute.
+        openingReported = false
+        connected { refresh() }
     }
 
     // Settings
@@ -216,7 +247,6 @@ class Account private constructor(private val context: Context) {
             "existing_pin" to existingPin,
         )
         authorized("PUT", "/account/number", body)
-        rememberOwnWait(null)
         connected { refresh() }
     }
 
@@ -230,8 +260,9 @@ class Account private constructor(private val context: Context) {
         val confirmed = check(number, code)
         val existing = confirmed.existing
         if (existing == null || !isOwn(existing)) return@run false
-        val until = request("POST", "/wait", json("ticket" to confirmed.ticket)).getLong("wait_until")
-        if (existing.waitUntil == null) rememberOwnWait(until)
+        // Before the request, because its answer may get lost. The next status then tells the time.
+        if (existing.waitUntil == null) rememberOwnWait(OWN_WAIT_REQUESTED)
+        request("POST", "/wait", json("ticket" to confirmed.ticket))
         connected { refresh() }
         true
     }
@@ -246,19 +277,17 @@ class Account private constructor(private val context: Context) {
         val confirmed = check(number, code)
         val existing = confirmed.existing
         when {
-            existing == null -> restore(confirmed.ticket)
+            existing == null -> {
+                val body = registration(core.registration(), "new", confirmed.ticket, null)
+                request("POST", "/accounts", body)
+                remember(AccountState.ACTIVE)
+            }
             // It came back, or the answer to the last attempt got lost.
-            isOwn(existing) -> authorized("POST", "/account/opened")
+            isOwn(existing) -> logIn()
             else -> remember(AccountState.REPLACED)
         }
+        openingReported = false
         connected { refresh() }
-    }
-
-    private fun restore(ticket: String) {
-        val own = core.registration()
-        request("POST", "/accounts", registration(own, "new", ticket, null))
-        remember(AccountState.ACTIVE)
-        authorized("PUT", "/account/findable", json("findable" to prefs.getBoolean(FINDABLE, false)))
     }
 
     /**
@@ -277,15 +306,15 @@ class Account private constructor(private val context: Context) {
     }
 
     /** Deletes everything on this phone, to begin again. */
-    suspend fun startOver() = run { wipe() }
+    suspend fun startOver() = scope.async { lock.withLock { guarded { wipe() } } }.await()
 
     private fun wipe() {
         // The next start goes on if the app ends in the middle of this.
         prefs.edit(commit = true) { putBoolean(WIPING, true) }
-        core.close()
+        opened?.close()
+        opened = null
         token = null
-        erase()
-        load()
+        open()
     }
 
     private fun erase() {
@@ -293,7 +322,7 @@ class Account private constructor(private val context: Context) {
         // Without its key the database is unreadable, whatever remains of it in the flash memory.
         DatabaseKey(context).delete()
         val files = context.filesDir.listFiles { file -> file.name.startsWith(DATABASE) }.orEmpty()
-        for (file in files) check(file.delete()) { "cannot delete the database" }
+        if (!files.all { it.delete() }) throw StorageException(unreadable = false)
         prefs.edit(commit = true) { clear() }
     }
 
@@ -310,6 +339,16 @@ class Account private constructor(private val context: Context) {
         try {
             // A new login compares the clocks again.
             if (token == null || state.value.clockWrong) logIn()
+            if (prefs.getBoolean(RESTORE, false)) {
+                // The server had forgotten the account, and with it this answer.
+                authorized("PUT", "/account/findable", json("findable" to prefs.getBoolean(FINDABLE, false)))
+                prefs.edit { remove(RESTORE) }
+            }
+            if (!openingReported) {
+                authorized("POST", "/account/opened")
+                openingReported = true
+                setReminders(context, deletionTimeFrom(now()))
+            }
             work()
             mutableState.update { it.copy(offline = false) }
             if (prefs.getBoolean(DELETING, false)) prefs.edit { remove(DELETING) }
@@ -320,7 +359,7 @@ class Account private constructor(private val context: Context) {
             // Those that say something about the account are already handled in logIn.
             if (e.code !in GONE) mutableState.update { it.copy(offline = true) }
             // The user wanted this, but the answer of the server got lost.
-            if (e.code == "deleted" && prefs.getBoolean(DELETING, false)) wipe()
+            if (e.code in listOf("deleted", "unknown") && prefs.getBoolean(DELETING, false)) wipe()
         }
     }
 
@@ -335,6 +374,8 @@ class Account private constructor(private val context: Context) {
             packagesLeft = answer.getInt("packages_left"),
         )
         mutableState.update { it.copy(status = status) }
+        val ownWait = state.value.ownWait
+        ownWaitAfter(ownWait, status.waitUntil).let { if (it != ownWait) rememberOwnWait(it) }
         if (!state.value.clockWrong) refill(status.packagesLeft)
     }
 
@@ -390,6 +431,7 @@ class Account private constructor(private val context: Context) {
             // The registration never arrived. The phone starts again with the number.
             mutableState.update { it.copy(pendingUncertain = false) }
         } else {
+            if (account == AccountState.UNKNOWN) prefs.edit(commit = true) { putBoolean(RESTORE, true) }
             remember(account)
             // The server will not delete this account for lack of use any more.
             cancelReminders(context)
@@ -413,6 +455,9 @@ class Account private constructor(private val context: Context) {
         private const val TERMS = "terms_accepted"
         private const val NOTIFICATIONS = "notifications_asked"
         private const val FINDABLE = "findable"
+
+        /** The server has forgotten the account, so it needs the answer about finding again. */
+        private const val RESTORE = "restore"
         private const val OWN_WAIT = "own_wait"
 
         /** The user has confirmed the deletion, but maybe the server has not heard of it. */

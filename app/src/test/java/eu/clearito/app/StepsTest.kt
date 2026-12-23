@@ -3,13 +3,18 @@ package eu.clearito.app
 import eu.clearito.app.data.AppState
 import eu.clearito.app.data.Confirmed
 import eu.clearito.app.data.Existing
+import eu.clearito.app.data.OWN_WAIT_REQUESTED
 import eu.clearito.app.data.PinState
+import eu.clearito.app.data.Status
 import eu.clearito.app.data.Step
+import eu.clearito.app.data.Storage
 import eu.clearito.app.data.clockIsWrong
 import eu.clearito.app.data.digits
 import eu.clearito.app.data.nextStep
+import eu.clearito.app.data.ownWaitAfter
 import eu.clearito.app.data.pinCanBeSaved
 import eu.clearito.app.data.reminderTimes
+import eu.clearito.app.data.takeover
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -89,5 +94,36 @@ class StepsTest {
         assertEquals("123456", digits("١٢٣٤٥٦", 6))
         assertEquals("123456", digits("Code: 1234567", 6))
         assertEquals("", digits("abc", 6))
+    }
+
+    @Test
+    fun `a database that does not open comes first`() {
+        for (storage in listOf(Storage.BUSY, Storage.UNREADABLE)) {
+            assertEquals(Step.STORAGE, nextStep(AppState(storage = storage)))
+        }
+    }
+
+    private fun waiting(until: Long?, own: Long?) =
+        AppState(ownWait = own, status = Status(false, true, false, until, false, 30))
+
+    @Test
+    fun `only a waiting period of others is a takeover`() {
+        assertEquals(null, takeover(AppState()))
+        assertEquals(null, takeover(waiting(null, null)))
+        assertEquals(100L, takeover(waiting(100, null)))
+        assertEquals(null, takeover(waiting(100, 100)))
+        // The own one is over, and then somebody else has started another.
+        assertEquals(200L, takeover(waiting(200, 100)))
+    }
+
+    @Test
+    fun `the own waiting period is recognized although its answer got lost`() {
+        assertEquals(100L, ownWaitAfter(OWN_WAIT_REQUESTED, 100))
+        // The request never arrived. Whatever starts later belongs to somebody else.
+        assertEquals(null, ownWaitAfter(OWN_WAIT_REQUESTED, null))
+        assertEquals(100L, ownWaitAfter(100, 100))
+        assertEquals(null, ownWaitAfter(100, null))
+        assertEquals(null, ownWaitAfter(100, 200))
+        assertEquals(null, ownWaitAfter(null, 100))
     }
 }

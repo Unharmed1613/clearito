@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import eu.clearito.app.R
 import eu.clearito.app.data.AppState
+import eu.clearito.app.data.isPin
 import eu.clearito.app.data.pinCanBeSaved
 
 @Composable
@@ -22,15 +23,16 @@ fun ChangePin(form: Form, state: AppState, back: () -> Unit) {
     val context = LocalContext.current
     // Without the right PIN only the waiting period helps.
     val usable = status.pin && !status.pinLocked
-    val waited = status.pin && status.waitOver && state.ownWait != null
+    val waited = status.pin && status.waitOver
 
     val save = {
         when {
+            status.pin && !isPin(form.pin) -> form.problem = Problem.Text(R.string.problem_pin_missing)
             pinCanBeSaved(form.newPin, form.repeatedPin) -> form.run {
                 setPin(form.pin.takeIf { status.pin }, form.newPin)
-                form.done(R.string.pin_saved)
+                form.done(if (status.waitUntil == null) R.string.pin_saved else R.string.pin_saved_waiting)
             }
-            pinCanBeSaved(form.newPin, form.newPin) -> form.problem = Problem.Text(R.string.problem_pin_repeat)
+            isPin(form.newPin) -> form.problem = Problem.Text(R.string.problem_pin_repeat)
             else -> form.problem = Problem.Text(R.string.problem_pin_format)
         }
     }
@@ -52,11 +54,14 @@ fun ChangePin(form: Form, state: AppState, back: () -> Unit) {
                     }
                 }
             }
+            if (status.pin && status.waitUntil != null) {
+                SideButton(stringResource(R.string.own_wait_end), !form.busy) { form.go(Place.STOP) }
+            }
         },
     ) {
         Body(stringResource(R.string.pin_text))
         if (waited) Body(stringResource(R.string.pin_wait_over))
-        if (!status.waitOver && status.waitUntil != null && status.waitUntil == state.ownWait) {
+        if (status.pin && !status.waitOver && status.waitUntil != null) {
             Body(stringResource(R.string.pin_wait_running, context.formatTime(status.waitUntil)))
         }
         if (!waited) {

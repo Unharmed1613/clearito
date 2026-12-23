@@ -8,7 +8,7 @@ use clearito_wire::AccountId;
 use clearito_wire::api::{ErrorCode, SetPin, StartWait, Waiting};
 use rusqlite::TransactionBehavior;
 
-use crate::accounts::{Account, Session};
+use crate::accounts::{Account, Session, own_account};
 use crate::error::{ApiError, Body};
 use crate::{App, days, random};
 
@@ -104,7 +104,11 @@ impl App {
             if left == 0 {
                 return Err(ErrorCode::PinLocked.into());
             }
+            let pin = pin.filter(|pin| !pin.is_empty());
             let pin = pin.ok_or(ErrorCode::PinRequired)?.to_owned();
+            if !is_pin(&pin) {
+                return Err(ErrorCode::PinFormat.into());
+            }
             // Counted before the check, so that guessing in parallel does not help.
             db.execute(
                 &format!("UPDATE accounts SET {column} = {column} + 1 WHERE account = ?1"),
@@ -175,6 +179,10 @@ pub(crate) async fn start_wait(
     Ok(Json(Waiting { wait_until }))
 }
 
+fn is_pin(text: &str) -> bool {
+    (6..=12).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Sets, changes or removes the PIN. This does not stop a takeover: that needs an SMS code too, so
 /// that whoever gets a number after somebody else is not locked out for ever.
 pub(crate) async fn set(
@@ -183,7 +191,7 @@ pub(crate) async fn set(
     Body(body): Body<SetPin>,
 ) -> Result<StatusCode, ApiError> {
     if let Some(new) = &body.new
-        && !((6..=12).contains(&new.len()) && new.bytes().all(|b| b.is_ascii_digit()))
+        && !is_pin(new)
     {
         return Err(ErrorCode::PinFormat.into());
     }
@@ -210,7 +218,7 @@ pub(crate) async fn set(
     };
     let mut db = app.accounts();
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let row = Account::load(&tx, &session.account)?.ok_or(ErrorCode::SessionInvalid)?;
+    let row = own_account(&tx, &session)?;
     if !pass.still_fits(&app, &row) {
         return Err(ErrorCode::PinRequired.into());
     }

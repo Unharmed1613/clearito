@@ -16,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior};
 use crate::error::{ApiError, Body};
 use crate::pin::{Side, Wait};
 use crate::secrets::NumberHash;
-use crate::{App, Clock, MINUTE, days, hash, minutes, new_token, random};
+use crate::{App, Clock, MINUTE, days, full_hour, hash, minutes, new_token, random};
 
 const NONCE_MINUTES: i64 = 2;
 const MAX_RECORD: usize = 16 * 1024;
@@ -102,6 +102,14 @@ pub(crate) fn is_deleted(db: &Connection, account: &AccountId) -> rusqlite::Resu
     )
 }
 
+/// The own account, as long as the session's device still belongs to it. The token was checked when the
+/// request arrived, but another phone may have taken over since then.
+pub(crate) fn own_account(db: &Connection, session: &Session) -> Result<Account, ApiError> {
+    let known = devices(db, &session.account)?.contains(&session.device);
+    let row = Account::load(db, &session.account)?.filter(|_| known);
+    Ok(row.ok_or(ErrorCode::SessionInvalid)?)
+}
+
 fn devices(db: &Connection, account: &AccountId) -> rusqlite::Result<Vec<DeviceId>> {
     let mut query = db.prepare_cached("SELECT device FROM devices WHERE account = ?1")?;
     query.query_map([account], |r| r.get(0))?.collect()
@@ -136,7 +144,8 @@ impl App {
         let devices = devices(tx, account)?;
         tx.execute("DELETE FROM accounts WHERE account = ?1", [account])?;
         let settings = self.settings();
-        let until = self.now() + days(settings.deleted_id_days.max(settings.keep_deleted_days));
+        let keep = days(settings.deleted_id_days.max(settings.keep_deleted_days));
+        let until = full_hour(self.now() + keep);
         tx.execute(
             "INSERT INTO deleted_accounts (account, until) VALUES (?1, ?2)",
             (account, until),
@@ -156,13 +165,11 @@ impl App {
             .retain(|_, (session, _)| !devices.contains(&session.device));
     }
 
-    fn remove_account(&self, account: &AccountId) -> Result<(), ApiError> {
+    fn remove_account(&self, session: &Session) -> Result<(), ApiError> {
         let mut db = self.accounts();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let Some(row) = Account::load(&tx, account)? else {
-            return Err(ErrorCode::SessionInvalid.into());
-        };
-        let devices = self.delete_row(&tx, account)?;
+        let row = own_account(&tx, session)?;
+        let devices = self.delete_row(&tx, &session.account)?;
         tx.commit()?;
         self.purge(&db, &devices);
         self.drop_tickets(&[row.number], None);
@@ -335,7 +342,7 @@ pub(crate) async fn status(
     session: Session,
 ) -> Result<Json<AccountStatus>, ApiError> {
     let db = app.accounts();
-    let row = Account::load(&db, &session.account)?.ok_or(ErrorCode::SessionInvalid)?;
+    let row = own_account(&db, &session)?;
     let wait = app.wait(&row);
     Ok(Json(AccountStatus {
         findable: row.findable,
@@ -352,7 +359,9 @@ pub(crate) async fn opened(
     State(app): State<App>,
     session: Session,
 ) -> Result<StatusCode, ApiError> {
-    app.accounts().execute(
+    let db = app.accounts();
+    own_account(&db, &session)?;
+    db.execute(
         "UPDATE accounts SET last_used_month = ?2 WHERE account = ?1",
         (session.account, month_of(app.now())),
     )?;
@@ -364,7 +373,9 @@ pub(crate) async fn set_findable(
     session: Session,
     Body(body): Body<SetFindable>,
 ) -> Result<StatusCode, ApiError> {
-    app.accounts().execute(
+    let db = app.accounts();
+    own_account(&db, &session)?;
+    db.execute(
         "UPDATE accounts SET findable = ?2 WHERE account = ?1",
         (session.account, body.findable),
     )?;
@@ -404,7 +415,7 @@ pub(crate) async fn set_number(
 
     let mut db = app.accounts();
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let own = Account::load(&tx, &session.account)?.ok_or(ErrorCode::SessionInvalid)?;
+    let own = own_account(&tx, &session)?;
     if !own_pass.still_fits(&app, &own) {
         return Err(ErrorCode::PinRequired.into());
     }
@@ -434,6 +445,6 @@ pub(crate) async fn delete(
     State(app): State<App>,
     session: Session,
 ) -> Result<StatusCode, ApiError> {
-    app.remove_account(&session.account)?;
+    app.remove_account(&session)?;
     Ok(StatusCode::NO_CONTENT)
 }

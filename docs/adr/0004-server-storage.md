@@ -12,7 +12,7 @@ The server has to know that a number has an account, but must not reveal numbers
 - Tables about accounts are `WITHOUT ROWID`. Row numbers would reveal the order of registration. The ids are random.
 - Phone numbers are stored as HMAC-SHA-256, PINs as Argon2id with a secret. Both keys are in a file outside of the data directory. `init-secrets` creates it and never overwrites it, and the server does not start without it.
 - SMS codes, tickets, random numbers and sessions only exist in memory. After a restart everybody logs in again.
-- Times are stored as the month of the last use, and as expiry rounded up to the hour.
+- Times are stored as the month of the last use, and as expiry rounded up to the hour. The only exact time is the start of a waiting period, because its end has to be shown.
 - `secure_delete` overwrites deleted rows, and the WAL file is emptied every hour.
 
 ## Consequences

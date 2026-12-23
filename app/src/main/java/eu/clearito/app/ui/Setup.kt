@@ -209,7 +209,8 @@ fun AskNotifications(form: Form) {
     val context = LocalContext.current
     val needed = Build.VERSION.SDK_INT >= 33 && checkSelfPermission(context, POST_NOTIFICATIONS) != PERMISSION_GRANTED
     if (!needed) {
-        LaunchedEffect(Unit) { done() }
+        // Not while the last step is still being saved.
+        LaunchedEffect(form.busy) { done() }
         return
     }
     // Refusing is fine too.

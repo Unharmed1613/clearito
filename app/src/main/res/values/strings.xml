@@ -88,7 +88,7 @@
     <string name="start_over_text">clearito starts empty. The chats on this phone are deleted for good.</string>
     <string name="start_over_yes">Delete and continue</string>
     <string name="unknown_title">Confirm your number</string>
-    <string name="unknown_text">The server no longer knows your account. Confirm your number again.</string>
+    <string name="unknown_text">The server no longer knows your account. Confirm your number again. If you had a PIN, set it again afterwards.</string>
 
     <!-- Settings -->
     <string name="settings">Settings</string>
@@ -109,7 +109,7 @@
     <string name="other_account_pin">PIN of the other account</string>
     <string name="other_account_yes">Delete the other account and continue</string>
     <string name="other_account_question">Delete the other account?</string>
-    <string name="pin_text">With a PIN nobody can take over your account, even if they get your number. If you forget it, you have to wait for 7 days.</string>
+    <string name="pin_text">With a PIN, somebody who gets your number has to wait for 7 days before they can take over your account. If you open clearito during that time, it warns you and you can stop them with the PIN. If you forget the PIN, you have to wait for 7 days too.</string>
     <string name="pin_on">On</string>
     <string name="pin_off">Off</string>
     <string name="pin_current">Current PIN</string>
@@ -143,4 +143,12 @@
     <!-- Reminder -->
     <string name="reminder_channel">Your account</string>
     <string name="reminder_text">Open clearito, or your account will be deleted on %1$s.</string>
+
+    <string name="own_wait">You said that you forgot your PIN. From %1$s your account can be used without it.</string>
+    <string name="own_wait_end">End the waiting time</string>
+    <string name="own_wait_ended">The waiting time has ended.</string>
+    <string name="pin_saved_waiting">The PIN was saved. The waiting time is still running.</string>
+    <string name="problem_storage">clearito cannot read or save its data. Check whether your phone has free storage.</string>
+    <string name="storage_title">Your data does not open</string>
+    <string name="storage_unreadable">The key to the data on this phone is lost, so it can no longer be read. You can start again and recover your account with your number.</string>
 </resources>
