@@ -4,26 +4,30 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import androidx.lifecycle.Lifecycle.State.STARTED
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import eu.clearito.app.data.Account
+import eu.clearito.app.ui.App
+import eu.clearito.app.ui.theme.ClearTheme
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            MaterialTheme(if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-                val client by produceState<TestClient?>(null) {
-                    value = withContext(Dispatchers.IO) { TestClient.get(applicationContext) }
+        val account = Account.get(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(STARTED) {
+                account.opened()
+                while (true) {
+                    delay(1.minutes)
+                    account.poll()
                 }
-                client?.let { TestScreen(it) }
             }
         }
+        setContent { ClearTheme { App() } }
     }
 }

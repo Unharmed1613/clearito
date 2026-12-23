@@ -1,13 +1,76 @@
 <resources>
-    <string name="not_secure">Testversion, nicht sicher</string>
-    <string name="own_device">Dieses Gerät: %1$s</string>
-    <string name="other_device">Anderes Gerät</string>
-    <string name="publish">Schlüssel hinterlegen</string>
-    <string name="start">Chat beginnen</string>
-    <string name="fetch">Abholen</string>
-    <string name="measure">Messen</string>
-    <string name="offline">Offline</string>
-    <string name="round">Runde %1$s</string>
-    <string name="message">Nachricht</string>
-    <string name="send">Senden</string>
+    <string name="back">Zurück</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="next">Weiter</string>
+    <string name="try_again">Noch einmal versuchen</string>
+    <string name="not_now">Nicht jetzt</string>
+
+    <!-- Setup -->
+    <string name="welcome_title">Willkommen bei clearito</string>
+    <string name="welcome_beta">Beta, nicht unabhängig geprüft.</string>
+    <string name="welcome_test">Testversion, nicht für echte Chats.</string>
+    <string name="welcome_rules">Hier stehen die Regeln und die Datenschutzerklärung, bevor clearito erscheint.</string>
+    <string name="welcome_accept">Ich habe verstanden, dass das nur eine Testversion ist.</string>
+    <string name="number_title">Deine Handynummer</string>
+    <string name="number_text">Wir speichern eine Prüfsumme deiner Nummer. Daran erkennen wir, dass es nur ein Konto je Nummer gibt.</string>
+    <string name="number">Handynummer</string>
+    <string name="code_title">Code eingeben</string>
+    <string name="code_text">Wir haben einen Code per SMS an %1$s geschickt.</string>
+    <string name="code">Sechsstelliger Code</string>
+    <string name="code_again">Neuen Code senden</string>
+    <string name="code_again_in">Neuen Code senden in %1$s</string>
+    <string name="other_number">Andere Nummer verwenden</string>
+    <string name="connecting_title">Dein Konto wird eingerichtet</string>
+    <string name="existing_title">Zu dieser Nummer gibt es schon ein Konto</string>
+    <string name="recover">Konto zurückholen</string>
+    <string name="recover_text">Deine Chats, Kontakte und Blockierungen kommen nicht mit. Das alte Handy wird abgemeldet.</string>
+    <string name="replace">Neu anfangen</string>
+    <string name="replace_text">Das alte Konto wird gelöscht und du bekommst ein neues. Über das alte erreicht dich niemand mehr.</string>
+    <string name="replace_question">Altes Konto löschen?</string>
+    <string name="replace_question_text">Das Konto zu dieser Nummer wird endgültig gelöscht. Das lässt sich nicht rückgängig machen.</string>
+    <string name="replace_yes">Löschen und neu anfangen</string>
+    <string name="existing_pin_text">Dieses Konto ist mit einer PIN geschützt.</string>
+    <string name="pin">PIN</string>
+    <string name="pin_forgotten">PIN vergessen</string>
+    <string name="wait_question">Ohne PIN weitermachen?</string>
+    <string name="wait_question_text">Ohne PIN geht es erst nach 7 Tagen Wartezeit. Das alte Handy zeigt eine Warnung und kann das stoppen.</string>
+    <string name="wait_yes">Wartezeit starten</string>
+    <string name="wait_running">Ab dem %1$s geht es ohne PIN. Öffne dann clearito und bestätige deine Nummer noch einmal. Dafür hast du 7 Tage Zeit.</string>
+    <string name="wait_over">Die Wartezeit ist vorbei. Du brauchst keine PIN.</string>
+    <string name="name_title">Wie heißt du?</string>
+    <string name="name_text">Diesen Namen sehen die Leute, denen du schreibst. Unser Server bekommt ihn nicht.</string>
+    <string name="name">Name</string>
+    <string name="findable_title">Dürfen dich Leute finden, die deine Nummer haben?</string>
+    <string name="findable_yes">Ja</string>
+    <string name="findable_yes_text">Wer deine Nummer hat, kann dir eine Kontaktanfrage schicken.</string>
+    <string name="findable_no">Nein</string>
+    <string name="findable_no_text">Nur Leute, die du einlädst, können dir schreiben.</string>
+    <string name="notifications_title">Benachrichtigungen</string>
+    <string name="notifications_text">clearito erinnert dich, bevor dein Konto gelöscht wird, weil du die App lange nicht geöffnet hast.</string>
+    <string name="notifications_allow">Benachrichtigungen erlauben</string>
+
+    <!-- Problems -->
+    <string name="problem_offline">Keine Verbindung. Versuch es später noch einmal.</string>
+    <string name="problem_server">Der Server meldet einen Fehler. Versuch es später noch einmal.</string>
+    <string name="problem_number">Das ist keine deutsche Handynummer.</string>
+    <string name="problem_too_many_codes">Es wurden zu viele Codes angefordert. Du kannst den letzten eingeben oder später einen neuen anfordern.</string>
+    <plurals name="problem_code_wrong">
+        <item quantity="one">Der Code stimmt nicht. Du hast noch %1$d Versuch.</item>
+        <item quantity="other">Der Code stimmt nicht. Du hast noch %1$d Versuche.</item>
+    </plurals>
+    <string name="problem_code_expired">Dieser Code gilt nicht mehr. Fordere einen neuen an.</string>
+    <string name="problem_ticket">Die Bestätigung deiner Nummer gilt nicht mehr. Fordere einen neuen Code an.</string>
+    <string name="problem_pin_missing">Gib die PIN ein.</string>
+    <plurals name="problem_pin_wrong">
+        <item quantity="one">Die PIN stimmt nicht. Du hast noch %1$d Versuch.</item>
+        <item quantity="other">Die PIN stimmt nicht. Du hast noch %1$d Versuche.</item>
+    </plurals>
+    <string name="problem_pin_locked">Die PIN ist nach fünf falschen Versuchen gesperrt.</string>
+    <string name="problem_name_empty">Gib einen Namen ein.</string>
+    <string name="problem_name_long">Der Name ist zu lang. Erlaubt sind bis zu 40 Zeichen.</string>
+    <string name="clock_wrong">Die Uhr deines Handys geht falsch</string>
+    <string name="clock_settings">Uhr stellen</string>
+
+    <!-- Chats -->
+    <string name="no_chats">Noch keine Chats</string>
 </resources>

@@ -1,14 +1,77 @@
 <resources>
     <string name="app_name" translatable="false">clearito</string>
-    <string name="not_secure">Test version, not secure</string>
-    <string name="own_device">This device: %1$s</string>
-    <string name="other_device">Other device</string>
-    <string name="publish">Publish keys</string>
-    <string name="start">Start chat</string>
-    <string name="fetch">Fetch</string>
-    <string name="measure">Measure</string>
-    <string name="offline">Offline</string>
-    <string name="round">Round %1$s</string>
-    <string name="message">Message</string>
-    <string name="send">Send</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="next">Next</string>
+    <string name="try_again">Try again</string>
+    <string name="not_now">Not now</string>
+
+    <!-- Setup -->
+    <string name="welcome_title">Welcome to clearito</string>
+    <string name="welcome_beta">Beta, not independently reviewed.</string>
+    <string name="welcome_test">This is a test version. Do not use it for real chats.</string>
+    <string name="welcome_rules">The rules and the privacy policy will be shown here before clearito is released.</string>
+    <string name="welcome_accept">I understand that this is only a test version.</string>
+    <string name="number_title">Your mobile number</string>
+    <string name="number_text">We store a checksum of your number. It tells us that there is only one account for each number.</string>
+    <string name="number">Mobile number</string>
+    <string name="code_title">Enter the code</string>
+    <string name="code_text">We sent a code by SMS to %1$s.</string>
+    <string name="code">Six-digit code</string>
+    <string name="code_again">Send a new code</string>
+    <string name="code_again_in">Send a new code in %1$s</string>
+    <string name="other_number">Use another number</string>
+    <string name="connecting_title">Setting up your account</string>
+    <string name="existing_title">This number already has an account</string>
+    <string name="recover">Recover the account</string>
+    <string name="recover_text">Your chats, contacts and blocked people do not come back. The old phone is signed out.</string>
+    <string name="replace">Start again</string>
+    <string name="replace_text">The old account is deleted and you get a new one. Nobody can reach you through the old one.</string>
+    <string name="replace_question">Delete the old account?</string>
+    <string name="replace_question_text">The account of this number is deleted for good. This cannot be undone.</string>
+    <string name="replace_yes">Delete and start again</string>
+    <string name="existing_pin_text">This account is protected by a PIN.</string>
+    <string name="pin">PIN</string>
+    <string name="pin_forgotten">Forgot the PIN</string>
+    <string name="wait_question">Continue without the PIN?</string>
+    <string name="wait_question_text">You can use the account without the PIN after waiting for 7 days. The old phone shows a warning and can stop this.</string>
+    <string name="wait_yes">Start waiting</string>
+    <string name="wait_running">You can continue without the PIN from %1$s. Then open clearito and confirm your number again. You have 7 days to do this.</string>
+    <string name="wait_over">The waiting time is over. You do not need the PIN.</string>
+    <string name="name_title">What is your name?</string>
+    <string name="name_text">The people you write to see this name. Our server does not get it.</string>
+    <string name="name">Name</string>
+    <string name="findable_title">May people who have your number find you?</string>
+    <string name="findable_yes">Yes</string>
+    <string name="findable_yes_text">Whoever has your number can send you a contact request.</string>
+    <string name="findable_no">No</string>
+    <string name="findable_no_text">Only people you invite can write to you.</string>
+    <string name="notifications_title">Notifications</string>
+    <string name="notifications_text">clearito reminds you before your account is deleted because you have not opened the app for a long time.</string>
+    <string name="notifications_allow">Allow notifications</string>
+
+    <!-- Problems -->
+    <string name="problem_offline">No connection. Try again later.</string>
+    <string name="problem_server">The server reported an error. Try again later.</string>
+    <string name="problem_number">This is not a German mobile number.</string>
+    <string name="problem_too_many_codes">Too many codes were requested. You can enter the last one or ask for a new one later.</string>
+    <plurals name="problem_code_wrong">
+        <item quantity="one">The code is wrong. You have %1$d attempt left.</item>
+        <item quantity="other">The code is wrong. You have %1$d attempts left.</item>
+    </plurals>
+    <string name="problem_code_expired">This code is no longer valid. Ask for a new one.</string>
+    <string name="problem_ticket">The confirmation of your number is no longer valid. Ask for a new code.</string>
+    <string name="problem_pin_missing">Enter the PIN.</string>
+    <plurals name="problem_pin_wrong">
+        <item quantity="one">The PIN is wrong. You have %1$d attempt left.</item>
+        <item quantity="other">The PIN is wrong. You have %1$d attempts left.</item>
+    </plurals>
+    <string name="problem_pin_locked">The PIN is locked after five wrong attempts.</string>
+    <string name="problem_name_empty">Enter a name.</string>
+    <string name="problem_name_long">The name is too long. It can have up to 40 characters.</string>
+    <string name="clock_wrong">The clock of your phone is wrong</string>
+    <string name="clock_settings">Set the clock</string>
+
+    <!-- Chats -->
+    <string name="no_chats">No chats yet</string>
 </resources>

@@ -16,6 +16,8 @@ android {
         versionCode = 1
         versionName = "0.1"
         manifestPlaceholders["appLabel"] = "@string/app_name"
+        // Only test builds have a server so far.
+        buildConfigField("String", "SERVER_URL", "\"\"")
         // The Rust core exists only for these.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
@@ -34,8 +36,9 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             // Own package id, so the debug build installs next to a store version.
             applicationIdSuffix = ".debug"
+            buildConfigField("String", "SERVER_URL", "\"http://127.0.0.1:8080\"")
         }
-        // A second participant on the same emulator. Only for stage 1.
+        // A second device on the same emulator.
         create("debug2") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".debug2"
@@ -50,17 +53,24 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 }
 
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.work.runtime)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     // UniFFI calls the Rust core through JNA.
     implementation(libs.jna) { artifact { type = "aar" } }
+
+    testImplementation(libs.junit)
 }

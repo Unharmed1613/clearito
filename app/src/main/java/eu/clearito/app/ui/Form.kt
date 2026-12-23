@@ -1,0 +1,101 @@
+package eu.clearito.app.ui
+
+import android.app.Application
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import eu.clearito.app.data.Account
+import eu.clearito.app.data.ApiException
+import java.io.IOException
+import kotlinx.coroutines.launch
+import uniffi.clearito_ffi.germanMobile
+
+/**
+ * What was typed in and is not stored yet. Lives as long as the process. Android would write
+ * `rememberSaveable` to disk, and the number, the code and the PIN must not get there.
+ */
+class Form(application: Application) : AndroidViewModel(application) {
+    val account = Account.get(application)
+
+    var busy by mutableStateOf(false)
+        private set
+    var problem by mutableStateOf<Problem?>(null)
+
+    var number by mutableStateOf("")
+    var code by mutableStateOf("")
+    var pin by mutableStateOf("")
+    var newPin by mutableStateOf("")
+    var repeatedPin by mutableStateOf("")
+    var name by mutableStateOf("")
+
+    /** The number that got the last code, as the server expects it. */
+    var sentTo by mutableStateOf<String?>(null)
+
+    /** When another code can be requested, in milliseconds since the phone was started. */
+    var resendAt by mutableStateOf(0L)
+        private set
+
+    /** Runs one action at a time and shows what went wrong. */
+    fun run(action: suspend Account.() -> Unit) {
+        if (busy) return
+        busy = true
+        problem = null
+        viewModelScope.launch {
+            try {
+                account.action()
+            } catch (_: IOException) {
+                problem = Problem.Offline
+            } catch (e: ApiException) {
+                problem = Problem.Refused(e.code, e.left, e.retryAfter)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun requestCode() {
+        val number = germanMobile(number)
+        if (number == null) {
+            problem = Problem.Refused("number_not_supported")
+            return
+        }
+        run {
+            code = ""
+            try {
+                requestCode(number)
+                sentTo = number
+            } catch (e: ApiException) {
+                if (e.code == "too_many_codes") {
+                    resendAt = SystemClock.elapsedRealtime() + (e.retryAfter ?: 60) * 1000
+                    // The last code may still be on its way, for example after the app was closed.
+                    sentTo = number
+                }
+                throw e
+            }
+        }
+    }
+
+    /** Forgets what was typed in, for example when the screen is left. */
+    fun clear() {
+        problem = null
+        number = ""
+        code = ""
+        pin = ""
+        newPin = ""
+        repeatedPin = ""
+        name = ""
+        sentTo = null
+    }
+}
+
+sealed interface Problem {
+    data object Offline : Problem
+
+    data class Refused(val code: String, val left: Int? = null, val retryAfter: Long? = null) : Problem
+
+    /** A text of the app itself. */
+    data class Text(val text: Int) : Problem
+}

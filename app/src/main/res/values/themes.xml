@@ -1,3 +1,7 @@
 <resources>
-    <style name="Theme.Clearito" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Only for the moment before Compose draws. The colors are those of ClearColors.page. -->
+    <color name="page">#EAF2F8</color>
+    <style name="Theme.Clearito" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page</item>
+    </style>
 </resources>
