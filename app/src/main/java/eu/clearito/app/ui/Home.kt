@@ -4,7 +4,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -41,7 +44,11 @@ import eu.clearito.app.data.Account
 import eu.clearito.app.data.AppState
 import eu.clearito.app.data.Step
 import eu.clearito.app.data.Storage
+import eu.clearito.app.data.linkToAsk
 import eu.clearito.app.data.nextStep
+import eu.clearito.app.data.openRequests
+import eu.clearito.app.data.shownContacts
+import eu.clearito.app.data.suggestPin
 import eu.clearito.app.data.takeover
 import eu.clearito.app.ui.theme.LocalClearColors
 
@@ -67,6 +74,7 @@ fun App(form: Form) {
                 Step.CONNECTING -> Connecting(form, state)
                 Step.NAME -> AskName(form)
                 Step.FINDABLE -> AskFindable(form)
+                Step.ADDRESS_BOOK -> AskAddressBook(form, state)
                 Step.NOTIFICATIONS -> AskNotifications(form)
                 Step.HOME -> Home(form, state)
                 Step.REPLACED -> Replaced(form)
@@ -81,10 +89,23 @@ fun App(form: Form) {
 private fun Home(form: Form, state: AppState) {
     val place = form.place
     BackHandler(place != null) { form.go(place?.parent) }
-    key(place) { if (place == null) Chats(form, state) else Settings(form, state, place) }
+    key(place, form.contact) {
+        when (place) {
+            null -> Chats(form, state)
+            Place.REQUESTS, Place.REQUEST, Place.CONTACT, Place.RENAME, Place.CHECK -> Contacts(form, state, place)
+            Place.ADD -> AddContact(form, state) { form.go(null) }
+            Place.SCAN -> Scanner(form) { form.go(place.parent) }
+            Place.ADDRESS_BOOK -> AddressBook(form, state, { form.go(place.parent) })
+            else -> Settings(form, state, place)
+        }
+    }
 
-    val wait = takeover(state) ?: return
-    if (form.seenWait == wait || place == Place.STOP) return
+    val wait = takeover(state)
+    if (wait == null || form.seenWait == wait || place == Place.STOP) {
+        val link = linkToAsk(form.link, state)
+        if (link != null) AskLink(form, link) else if (place == null && suggestPin(state)) SuggestPin(form)
+        return
+    }
     AlertDialog(
         onDismissRequest = { form.seenWait = wait },
         title = { Text(stringResource(R.string.takeover_title)) },
@@ -96,6 +117,25 @@ private fun Home(form: Form, state: AppState) {
             }) { Text(stringResource(R.string.takeover_stop)) }
         },
         dismissButton = { TextButton({ form.seenWait = wait }) { Text(stringResource(R.string.not_now)) } },
+    )
+}
+
+@Composable
+private fun SuggestPin(form: Form) {
+    val later = { form.run { pinSuggested() } }
+    AlertDialog(
+        onDismissRequest = later,
+        title = { Text(stringResource(R.string.suggest_pin_title)) },
+        text = { Text(stringResource(R.string.suggest_pin_text)) },
+        confirmButton = {
+            TextButton({
+                form.run {
+                    pinSuggested()
+                    form.go(Place.PIN)
+                }
+            }) { Text(stringResource(R.string.pin_set)) }
+        },
+        dismissButton = { TextButton(later) { Text(stringResource(R.string.later)) } },
     )
 }
 
@@ -119,6 +159,9 @@ private fun Chats(form: Form, state: AppState) {
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
             )
+            IconButton({ form.go(Place.ADD) }) {
+                Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add_contact), tint = colors.heading)
+            }
             IconButton({ form.go(Place.SETTINGS) }) {
                 Icon(painterResource(R.drawable.ic_more), stringResource(R.string.settings), tint = colors.heading)
             }
@@ -131,7 +174,23 @@ private fun Chats(form: Form, state: AppState) {
             val time = LocalContext.current.formatTime(wait)
             Banner(stringResource(R.string.own_wait, time), stringResource(R.string.own_wait_end)) { form.go(Place.STOP) }
         }
-        Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) { Body(stringResource(R.string.no_chats)) }
+        form.problem?.let { Column(Modifier.padding(24.dp, 8.dp)) { ProblemText(it) } }
+        val requests = openRequests(state.contacts)
+        if (requests.isNotEmpty()) {
+            val count = requests.size
+            Entry(pluralStringResource(R.plurals.requests, count, count), null, { form.showRequests(requests) }, 24.dp, LocalClearColors.current.tint)
+        }
+        val contacts = shownContacts(state.contacts)
+        if (contacts.isEmpty()) {
+            Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                Body(stringResource(R.string.no_contacts))
+                SideButton(stringResource(R.string.add_contact)) { form.go(Place.ADD) }
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(contacts, { it.account }) { ContactEntry(it) { form.open(Place.CONTACT, it.account) } }
+            }
+        }
     }
 }
 

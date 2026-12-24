@@ -219,11 +219,11 @@ impl App {
         envelope: Vec<u8>,
     ) -> Result<(), Failure> {
         assert!(SIZES.contains(&envelope.len()));
-        if let Some(swap) = &mut self.swap {
-            if swap.core.registration().unwrap().device == *device {
-                swap.caught.push(envelope);
-                return Ok(());
-            }
+        if let Some(swap) = &mut self.swap
+            && swap.core.registration().unwrap().device == *device
+        {
+            swap.caught.push(envelope);
+            return Ok(());
         }
         let path = format!("/queue/{}", hex(device));
         let reply = match key {

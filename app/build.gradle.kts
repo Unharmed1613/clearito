@@ -18,6 +18,9 @@ android {
         manifestPlaceholders["appLabel"] = "@string/app_name"
         // Only test builds have a server so far.
         buildConfigField("String", "SERVER_URL", "\"\"")
+        // What the links in invitations begin with.
+        buildConfigField("String", "INVITE_URL", "\"https://clearito.eu\"")
+        buildConfigField("boolean", "TEST_NUMBERS_ONLY", "false")
         // The Rust core exists only for these.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
@@ -37,6 +40,9 @@ android {
             // Own package id, so the debug build installs next to a store version.
             applicationIdSuffix = ".debug"
             buildConfigField("String", "SERVER_URL", "\"http://127.0.0.1:8080\"")
+            buildConfigField("String", "INVITE_URL", "\"http://127.0.0.1:8080\"")
+            // The emulator has real contacts, and nobody has asked them.
+            buildConfigField("boolean", "TEST_NUMBERS_ONLY", "true")
         }
         // A second device on the same emulator.
         create("debug2") {
@@ -64,6 +70,12 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.work.runtime)
+
+    // Reads and draws QR codes, without the services of Google.
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    implementation(libs.zxing)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

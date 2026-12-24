@@ -2,5 +2,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Unencrypted connections, but only to the test server on this computer. -->
-    <application android:networkSecurityConfig="@xml/network_security_config" />
+    <application android:networkSecurityConfig="@xml/network_security_config">
+        <!-- Invitations. The real address follows when the domain exists. -->
+        <activity android:name="eu.clearito.app.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="127.0.0.1"
+                    android:path="/i"
+                    android:port="8080"
+                    android:scheme="http" />
+            </intent-filter>
+        </activity>
+    </application>
 </manifest>

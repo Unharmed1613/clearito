@@ -4,9 +4,20 @@ androidx.activity:activity-ktx 1.13.0: Apache-2.0
 androidx.annotation:annotation 1.10.0: Apache-2.0
 androidx.annotation:annotation-experimental 1.4.1: Apache-2.0
 androidx.annotation:annotation-jvm 1.10.0: Apache-2.0
+androidx.appcompat:appcompat 1.1.0: Apache-2.0
+androidx.appcompat:appcompat-resources 1.1.0: Apache-2.0
 androidx.arch.core:core-common 2.2.0: Apache-2.0
 androidx.arch.core:core-runtime 2.2.0: Apache-2.0
 androidx.autofill:autofill 1.0.0: Apache-2.0
+androidx.camera.featurecombinationquery:featurecombinationquery 1.7.0: Apache-2.0
+androidx.camera.viewfinder:viewfinder-core 1.5.1: Apache-2.0
+androidx.camera:camera-camera2 1.7.0: Apache-2.0
+androidx.camera:camera-camera2-pipe 1.7.0: Apache-2.0
+androidx.camera:camera-common 1.7.0: Apache-2.0
+androidx.camera:camera-core 1.7.0: Apache-2.0
+androidx.camera:camera-lifecycle 1.7.0: Apache-2.0
+androidx.camera:camera-video 1.7.0: Apache-2.0
+androidx.camera:camera-view 1.7.0: Apache-2.0
 androidx.collection:collection 1.6.0: Apache-2.0
 androidx.collection:collection-jvm 1.6.0: Apache-2.0
 androidx.collection:collection-ktx 1.6.0: Apache-2.0
@@ -48,10 +59,16 @@ androidx.compose:compose-bom 2026.12.00: Apache-2.0
 androidx.concurrent:concurrent-futures 1.1.0: Apache-2.0
 androidx.concurrent:concurrent-futures-ktx 1.1.0: Apache-2.0
 androidx.core:core 1.19.1: Apache-2.0
+androidx.core:core-backported-fixes 1.0.0: Apache-2.0
 androidx.core:core-ktx 1.19.1: Apache-2.0
 androidx.core:core-viewtree 1.0.0: Apache-2.0
+androidx.cursoradapter:cursoradapter 1.0.0: Apache-2.0
+androidx.customview:customview 1.0.0: Apache-2.0
 androidx.customview:customview-poolingcontainer 1.0.0: Apache-2.0
+androidx.drawerlayout:drawerlayout 1.0.0: Apache-2.0
 androidx.emoji2:emoji2 1.7.0: Apache-2.0
+androidx.exifinterface:exifinterface 1.4.2: Apache-2.0
+androidx.fragment:fragment 1.1.0: Apache-2.0
 androidx.graphics:graphics-path 1.1.0: Apache-2.0
 androidx.graphics:graphics-shapes 1.0.1: Apache-2.0
 androidx.graphics:graphics-shapes-android 1.0.1: Apache-2.0
@@ -75,6 +92,10 @@ androidx.lifecycle:lifecycle-viewmodel-android 2.11.1: Apache-2.0
 androidx.lifecycle:lifecycle-viewmodel-ktx 2.11.1: Apache-2.0
 androidx.lifecycle:lifecycle-viewmodel-savedstate 2.11.1: Apache-2.0
 androidx.lifecycle:lifecycle-viewmodel-savedstate-android 2.11.1: Apache-2.0
+androidx.loader:loader 1.0.0: Apache-2.0
+androidx.media3:media3-common 1.9.0: Apache-2.0
+androidx.media3:media3-container 1.9.0: Apache-2.0
+androidx.media3:media3-muxer 1.9.0: Apache-2.0
 androidx.navigationevent:navigationevent 1.1.0: Apache-2.0
 androidx.navigationevent:navigationevent-android 1.1.0: Apache-2.0
 androidx.navigationevent:navigationevent-compose 1.1.0: Apache-2.0
@@ -94,16 +115,35 @@ androidx.sqlite:sqlite-android 2.5.0: Apache-2.0
 androidx.sqlite:sqlite-framework 2.5.0: Apache-2.0
 androidx.sqlite:sqlite-framework-android 2.5.0: Apache-2.0
 androidx.startup:startup-runtime 1.1.1: Apache-2.0
-androidx.tracing:tracing 1.2.0: Apache-2.0
-androidx.tracing:tracing-ktx 1.2.0: Apache-2.0
+androidx.tracing:tracing 1.3.0: Apache-2.0
+androidx.tracing:tracing-android 1.3.0: Apache-2.0
+androidx.tracing:tracing-ktx 1.3.0: Apache-2.0
+androidx.vectordrawable:vectordrawable 1.1.0: Apache-2.0
+androidx.vectordrawable:vectordrawable-animated 1.1.0: Apache-2.0
 androidx.versionedparcelable:versionedparcelable 1.1.1: Apache-2.0
+androidx.viewpager:viewpager 1.0.0: Apache-2.0
 androidx.window:window 1.5.0: Apache-2.0
 androidx.window:window-core 1.5.0: Apache-2.0
 androidx.window:window-core-android 1.5.0: Apache-2.0
 androidx.work:work-runtime 2.12.0: Apache-2.0
-com.google.guava:listenablefuture 1.0: Apache-2.0
+com.google.auto.value:auto-value-annotations 1.6.3: Apache-2.0
+com.google.code.findbugs:jsr305 3.0.2: Apache-2.0
+com.google.dagger:dagger 2.59: Apache-2.0
+com.google.errorprone:error_prone_annotations 2.28.0: Apache-2.0
+com.google.guava:failureaccess 1.0.2: Apache-2.0
+com.google.guava:guava 33.3.1-android: Apache-2.0
+com.google.guava:listenablefuture 9999.0-empty-to-avoid-conflict-with-guava: Apache-2.0
+com.google.j2objc:j2objc-annotations 3.0.0: Apache-2.0
+com.google.zxing:core 3.6.0: Apache-2.0
+jakarta.inject:jakarta.inject-api 2.0.1: Apache-2.0
+javax.inject:javax.inject 1: Apache-2.0
 net.java.dev.jna:jna 5.17.0: Apache-2.0 OR LGPL-2.1-or-later
+org.checkerframework:checker-qual 3.43.0: MIT
+org.jetbrains.kotlin:kotlin-bom 1.8.0: Apache-2.0
 org.jetbrains.kotlin:kotlin-stdlib 2.4.21: Apache-2.0
+org.jetbrains.kotlin:kotlin-stdlib {prefer: Apache-2.0
+org.jetbrains.kotlinx:atomicfu 0.28.0: Apache-2.0
+org.jetbrains.kotlinx:atomicfu-jvm 0.28.0: Apache-2.0
 org.jetbrains.kotlinx:kotlinx-coroutines-android 1.9.0: Apache-2.0
 org.jetbrains.kotlinx:kotlinx-coroutines-bom 1.9.0: Apache-2.0
 org.jetbrains.kotlinx:kotlinx-coroutines-core 1.9.0: Apache-2.0
@@ -278,6 +318,7 @@ thiserror-impl 2.0.21: MIT OR Apache-2.0
 time 0.3.55: MIT OR Apache-2.0
 time-core 0.1.9: MIT OR Apache-2.0
 tinystr 0.8.5: Unicode-3.0
+tinyvec 1.13.3: Zlib OR Apache-2.0 OR MIT
 tls_codec 0.5.0: Apache-2.0 OR MIT
 tls_codec_derive 0.5.0: Apache-2.0 OR MIT
 toml 1.2.3+spec-1.1.0: MIT OR Apache-2.0
@@ -286,6 +327,9 @@ toml_parser 1.1.7+spec-1.1.0: MIT OR Apache-2.0
 toml_writer 1.2.0+spec-1.1.0: MIT OR Apache-2.0
 typenum 1.20.1: MIT OR Apache-2.0
 unicode-ident 1.0.27: (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-normalization 0.1.26: (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-script 0.5.9: MIT OR Apache-2.0
+unicode-security 0.1.3: MIT/Apache-2.0
 uniffi 0.33.0: MPL-2.0
 uniffi_core 0.33.0: MPL-2.0
 uniffi_internal_macros 0.33.0: MPL-2.0

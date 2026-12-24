@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
 import uniffi.clearito_ffi.AccountState
+import uniffi.clearito_ffi.Contact
 
 enum class PinState { NONE, REQUIRED, LOCKED }
 
@@ -45,6 +46,7 @@ data class AppState(
     val name: String? = null,
     val termsAccepted: Boolean = false,
     val findableAnswered: Boolean = false,
+    val addressBookAsked: Boolean = false,
     val notificationsAsked: Boolean = false,
     /** A registration was sent, but the answer never came. */
     val pendingUncertain: Boolean = false,
@@ -52,11 +54,14 @@ data class AppState(
     val status: Status? = null,
     /** The waiting period this phone has started itself, or [OWN_WAIT_REQUESTED]. */
     val ownWait: Long? = null,
+    /** Everybody the core knows, including open requests and blocked people. */
+    val contacts: List<Contact> = emptyList(),
+    val pinSuggested: Boolean = false,
     val clockWrong: Boolean = false,
     val offline: Boolean = false,
 )
 
-enum class Step { STORAGE, LOADING, WELCOME, NUMBER, EXISTING, CONNECTING, NAME, FINDABLE, NOTIFICATIONS, HOME, REPLACED, DELETED, UNKNOWN }
+enum class Step { STORAGE, LOADING, WELCOME, NUMBER, EXISTING, CONNECTING, NAME, FINDABLE, ADDRESS_BOOK, NOTIFICATIONS, HOME, REPLACED, DELETED, UNKNOWN }
 
 /** Which screen comes next only depends on what is stored, so the app goes on where it was closed. */
 fun nextStep(state: AppState): Step = when {
@@ -75,6 +80,7 @@ private fun nextStep(state: AppState, account: AccountState) = when (account) {
     AccountState.ACTIVE -> when {
         state.name == null -> Step.NAME
         !state.findableAnswered -> Step.FINDABLE
+        !state.addressBookAsked -> Step.ADDRESS_BOOK
         !state.notificationsAsked -> Step.NOTIFICATIONS
         else -> Step.HOME
     }
@@ -82,6 +88,9 @@ private fun nextStep(state: AppState, account: AccountState) = when (account) {
     AccountState.DELETED -> Step.DELETED
     AccountState.UNKNOWN -> Step.UNKNOWN
 }
+
+/** A link that was opened waits until the app is set up. */
+fun linkToAsk(link: String?, state: AppState): String? = link?.takeIf { nextStep(state) == Step.HOME }
 
 /** Key packages from a phone with a wrong clock would be useless for others. */
 fun clockIsWrong(phone: Long, server: Long): Boolean = abs(phone - server) > 30 * 60

@@ -52,8 +52,16 @@ class StepsTest {
         assertEquals(Step.NAME, nextStep(active))
         val named = active.copy(name = "Ada")
         assertEquals(Step.FINDABLE, nextStep(named))
-        assertEquals(Step.NOTIFICATIONS, nextStep(named.copy(findableAnswered = true)))
-        assertEquals(Step.HOME, nextStep(named.copy(findableAnswered = true, notificationsAsked = true)))
+    }
+
+    @Test
+    fun `steps with address book`() {
+        val findable = AppState(account = AccountState.ACTIVE, termsAccepted = true, name = "Ada", findableAnswered = true)
+        assertEquals(Step.ADDRESS_BOOK, nextStep(findable))
+        assertEquals(Step.NOTIFICATIONS, nextStep(findable.copy(addressBookAsked = true)))
+        // Somebody who has set up the app before this step existed sees only this one.
+        assertEquals(Step.ADDRESS_BOOK, nextStep(findable.copy(notificationsAsked = true)))
+        assertEquals(Step.HOME, nextStep(findable.copy(addressBookAsked = true, notificationsAsked = true)))
     }
 
     @Test

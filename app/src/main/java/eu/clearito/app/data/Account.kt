@@ -1,49 +1,69 @@
 package eu.clearito.app.data
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Base64
 import androidx.core.content.edit
+import eu.clearito.app.BuildConfig
 import eu.clearito.app.cancelReminders
 import eu.clearito.app.setReminders
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.text.Collator
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import uniffi.clearito_ffi.AccountState
 import uniffi.clearito_ffi.Core
+import uniffi.clearito_ffi.InvitationKind
+import uniffi.clearito_ffi.InvitationLink
 import uniffi.clearito_ffi.KernException
 import uniffi.clearito_ffi.Registration
+import uniffi.clearito_ffi.Task
 import uniffi.clearito_ffi.deletionTimeFrom
+import uniffi.clearito_ffi.germanMobile
 
 /**
  * The own account: what is stored on the phone and what the server knows. One instance per process,
  * because the core expects to be the only user of its database.
  *
- * Every function throws [ApiException], [IOException] without a connection, or [StorageException]. A function goes on when its caller is
- * cancelled, for example because the screen was turned.
+ * Every function throws [ApiException], [IOException] without a connection, [StorageException], or a
+ * [KernException] that says what the user did wrong. A function goes on when its caller is cancelled,
+ * for example because the screen was turned.
  */
 class Account private constructor(private val context: Context) {
     private val prefs = context.getSharedPreferences("account", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
+
+    @Volatile
     private var opened: Core? = null
     private val core get() = checkNotNull(opened)
 
     /** The server does not know yet that the app was opened. Only this counts as use. */
     private var openingReported = false
     private var token: String? = null
+
+    /** When the server was last asked about the account, in milliseconds since the phone was started. */
+    private var refreshed = 0L
+
+    /** When the user did something that others may answer. */
+    @Volatile
+    private var changed = 0L
+    private val wake = Channel<Unit>(Channel.CONFLATED)
 
     private val mutableState = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = mutableState.asStateFlow()
@@ -57,11 +77,25 @@ class Account private constructor(private val context: Context) {
         }
     }.await()
 
+    /** Needs only the database, so it does not wait for the network. */
+    private suspend fun <T> local(work: Core.() -> T): T =
+        scope.async { guarded { checkNotNull(opened).work() } }.await()
+
+    /** Like [local], and the server gets to know about it afterwards. */
+    private suspend fun <T> change(work: Core.() -> T): T = local {
+        work().also {
+            showContacts()
+            changed = SystemClock.elapsedRealtime()
+            wake()
+        }
+    }
+
     private fun <T> guarded(work: () -> T): T = try {
         work()
     } catch (e: JSONException) {
         throw IOException("unexpected answer", e)
     } catch (e: KernException) {
+        if (e !is KernException.Temporary && e !is KernException.Failed) throw e
         throw StorageException(unreadable = false, e)
     } catch (e: GeneralSecurityException) {
         throw StorageException(unreadable = false, e)
@@ -95,23 +129,45 @@ class Account private constructor(private val context: Context) {
             name = core.name(),
             termsAccepted = prefs.getBoolean(TERMS, false),
             findableAnswered = core.findableAnswered(),
+            addressBookAsked = prefs.getBoolean(ADDRESS_BOOK, false),
             notificationsAsked = prefs.getBoolean(NOTIFICATIONS, false),
             pendingUncertain = account == AccountState.PENDING,
             ownWait = prefs.getLong(OWN_WAIT, 0).takeIf { it != 0L },
+            contacts = core.contacts(now()),
+            pinSuggested = prefs.getBoolean(PIN_SUGGESTED, false),
         )
     }
+
+    private fun showContacts() = mutableState.update { it.copy(contacts = core.contacts(now())) }
 
     /** The app came to the foreground. */
     suspend fun opened() {
         openingReported = false
+        refreshed = 0
         poll()
+    }
+
+    /** Lets the next [poll] begin at once. */
+    fun wake() {
+        wake.trySend(Unit)
+    }
+
+    /** Until it is time for the next [poll]. Shorter if an answer is likely. */
+    suspend fun pause(expecting: Boolean) {
+        val soon = expecting || SystemClock.elapsedRealtime() - changed < 30_000
+        withTimeoutOrNull(if (soon) 2_000 else 15_000) { wake.receive() }
     }
 
     /** Regularly while the app is in the foreground, or when the user wants to try again. */
     suspend fun poll() {
         try {
             run {
-                connected { refresh() }
+                connected {
+                    if (refreshed == 0L || SystemClock.elapsedRealtime() - refreshed > 60_000) refresh()
+                    // Times are part of keys and invitations, and a wrong one would throw away good ones.
+                    if (!state.value.clockWrong) sync(core, connection, ::now)
+                }
+                if (state.value.account != AccountState.NONE) showContacts()
                 registerAgain()
             }
         } catch (_: StorageException) {
@@ -156,6 +212,7 @@ class Account private constructor(private val context: Context) {
     suspend fun setName(name: String) = run {
         val stored = core.setName(name)
         mutableState.update { it.copy(name = stored) }
+        wake()
     }
 
     suspend fun setFindable(findable: Boolean) = run {
@@ -163,6 +220,11 @@ class Account private constructor(private val context: Context) {
         prefs.edit { putBoolean(FINDABLE, findable) }
         core.setFindableAnswered()
         mutableState.update { it.copy(findableAnswered = true, status = it.status?.copy(findable = findable)) }
+    }
+
+    suspend fun addressBookAsked() = run {
+        prefs.edit { putBoolean(ADDRESS_BOOK, true) }
+        mutableState.update { it.copy(addressBookAsked = true) }
     }
 
     suspend fun notificationsAsked() = run {
@@ -220,6 +282,56 @@ class Account private constructor(private val context: Context) {
         // The account is ready. What is missing follows after a minute.
         openingReported = false
         connected { refresh() }
+    }
+
+    // Contacts
+
+    /** Asks for the first time, or again if the contact may be asked again. */
+    suspend fun ask(account: String, ownName: String?) = change { request(account, ownName, now()) }
+
+    suspend fun accept(account: String) = change { accept(account, now()) }
+
+    suspend fun decline(account: String) = change { decline(account, now()) }
+
+    /** Without [name] the contact is shown with the name they chose. */
+    suspend fun rename(account: String, name: String?) = change { rename(account, name) }
+
+    suspend fun block(account: String) = change { block(account, now()) }
+
+    suspend fun unblock(account: String) = change { unblock(account, now()) }
+
+    /** The code to show: [shown] until somebody has used it or it has been visible for too long. */
+    suspend fun code(shown: InvitationLink?): InvitationLink = local {
+        val good = shown != null && now() < shown.openUntil && invitationIsOpen(shown.link, now())
+        if (good) shown else invite(InvitationKind.CODE, BuildConfig.INVITE_URL, now())
+    }
+
+    suspend fun newLink(): String = local { invite(InvitationKind.LINK, BuildConfig.INVITE_URL, now()).link }
+
+    suspend fun openLinks() = local { openLinks(now()) }
+
+    suspend fun withdraw(link: Long) = local { withdraw(link) }
+
+    suspend fun openInvitation(text: String) = change { openInvitation(text, now()) }
+
+    /** Who from the address book wants to be found. Only the numbers go to the server. */
+    suspend fun findByNumber(): List<Match> = run {
+        val entries = readAddressBook(context.contentResolver)
+        val names = numbersToMatch(entries, BuildConfig.TEST_NUMBERS_ONLY, ::germanMobile)
+        val found = blocks(names.keys).flatMap { block ->
+            val matches = authorized("POST", "/contacts/match", json("numbers" to JSONArray(block))).getJSONArray("matches")
+            List(matches.length()) { matches.getJSONObject(it) }
+        }
+        found.map { Match(it.getString("account"), names[it.getString("number")].orEmpty()) }
+            .filter { it.account != state.value.id && it.name.isNotEmpty() }
+            .distinctBy { it.account }
+            .sortedWith(compareBy(Collator.getInstance(), Match::name))
+    }
+
+    /** The user has seen the suggestion to set a PIN. */
+    suspend fun pinSuggested() = change {
+        prefs.edit { putBoolean(PIN_SUGGESTED, true) }
+        mutableState.update { it.copy(pinSuggested = true) }
     }
 
     // Settings
@@ -375,6 +487,8 @@ class Account private constructor(private val context: Context) {
             packagesLeft = answer.getInt("packages_left"),
         )
         mutableState.update { it.copy(status = status) }
+        refreshed = SystemClock.elapsedRealtime()
+        if (!answer.getBoolean("address_known")) core.addressMissing()
         val ownWait = state.value.ownWait
         ownWaitAfter(ownWait, status.waitUntil).let { if (it != ownWait) rememberOwnWait(it) }
         if (!state.value.clockWrong) refill(status.packagesLeft)
@@ -395,16 +509,63 @@ class Account private constructor(private val context: Context) {
         if (lastResort) core.lastResortUploaded(now)
     }
 
-    private fun authorized(method: String, path: String, body: JSONObject? = null): JSONObject {
+    private fun authorized(method: String, path: String, body: JSONObject? = null): JSONObject =
+        loggedIn { request(method, path, body, it) }
+
+    private fun <T> loggedIn(work: (token: String) -> T): T {
         try {
-            return request(method, path, body, token ?: logIn())
+            return work(token ?: logIn())
         } catch (e: ApiException) {
-            if (e.code != "session_invalid") throw e
+            if (e.code != "session_invalid" || e.ownAccount) throw e
         }
-        return request(method, path, body, logIn())
+        return work(logIn())
     }
 
-    private fun logIn(): String {
+    private val connection = object : Server {
+        override fun waiting(): List<Packet> {
+            val text = loggedIn { exchange("GET", "/queue", headers = login(it)) }
+            return usable {
+                val list = JSONArray(text)
+                List(list.length()) { i -> list.getJSONObject(i).let { Packet(it.getString("id"), it.bytes("packet")) } }
+            }
+        }
+
+        override fun remove(packet: String) {
+            authorized("DELETE", "/queue/$packet")
+        }
+
+        override fun publish(address: Task.PublishAddress) {
+            val body = json(
+                "envelope_key" to encode(address.envelopeKey),
+                "delivery_hash" to encode(address.deliveryHash),
+                "keep_previous" to address.keepPrevious,
+            )
+            authorized("PUT", "/address", body)
+        }
+
+        override fun takePackage(account: String) =
+            authorized("POST", "/packages/$account/take").let { usable { it.found(it.bytes("package")) } }
+
+        override fun address(account: String) =
+            authorized("GET", "/address/$account").let { usable { it.found(null) } }
+
+        override fun deliver(delivery: Task.Deliver) {
+            val send = { headers: Map<String, String> ->
+                exchange("POST", "/queue/${delivery.device}", delivery.envelope, headers, "application/octet-stream")
+            }
+            val key = delivery.deliveryKey
+            // With a key the server must not learn who sends this.
+            if (key != null) send(mapOf("Delivery-Key" to encode(key))) else loggedIn { send(login(it)) }
+        }
+    }
+
+    private fun logIn(): String = try {
+        openSession()
+    } catch (e: ApiException) {
+        throw ApiException(e.code, e.left, e.retryAfter, ownAccount = true)
+    }
+
+    private fun openSession(): String {
         token = null
         val own = core.registration()
         val nonce = request("POST", "/challenge").getString("nonce")
@@ -454,12 +615,14 @@ class Account private constructor(private val context: Context) {
 
     companion object {
         private const val TERMS = "terms_accepted"
+        private const val ADDRESS_BOOK = "address_book_asked"
         private const val NOTIFICATIONS = "notifications_asked"
         private const val FINDABLE = "findable"
 
         /** The server has forgotten the account, so it needs the answer about finding again. */
         private const val RESTORE = "restore"
         private const val OWN_WAIT = "own_wait"
+        private const val PIN_SUGGESTED = "pin_suggested"
 
         /** The user has confirmed the deletion, but maybe the server has not heard of it. */
         private const val DELETING = "deleting"
@@ -503,6 +666,10 @@ class Account private constructor(private val context: Context) {
             "login_key" to encode(own.loginKey),
             "record" to encode(own.record),
         )
+
+        private fun JSONObject.bytes(key: String): ByteArray = Base64.decode(getString(key), Base64.DEFAULT)
+
+        private fun JSONObject.found(keyPackage: ByteArray?) = Found(bytes("record"), bytes("envelope_key"), keyPackage)
 
         private fun JSONObject.optionalLong(key: String) = if (isNull(key)) null else getLong(key)
     }

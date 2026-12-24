@@ -28,6 +28,7 @@ import eu.clearito.app.data.Existing
 import eu.clearito.app.data.PinState
 import uniffi.clearito_ffi.NameException
 import uniffi.clearito_ffi.cleanName
+import uniffi.clearito_ffi.isReserved
 
 @Composable
 fun Welcome(form: Form) {
@@ -167,6 +168,10 @@ fun Form.saveName(done: () -> Unit) {
         return
     } catch (_: NameException) {
         problem = Problem.Text(R.string.problem_name_empty)
+        return
+    }
+    if (isReserved(clean)) {
+        problem = Problem.Text(R.string.problem_name_reserved)
         return
     }
     run {

@@ -12,9 +12,12 @@ import eu.clearito.app.R
 import eu.clearito.app.data.Account
 import eu.clearito.app.data.ApiException
 import eu.clearito.app.data.Confirmed
+import eu.clearito.app.data.Match
 import eu.clearito.app.data.Step
 import eu.clearito.app.data.StorageException
 import java.io.IOException
+import uniffi.clearito_ffi.InvitationLink
+import uniffi.clearito_ffi.KernException
 import kotlinx.coroutines.launch
 import uniffi.clearito_ffi.germanMobile
 
@@ -44,6 +47,19 @@ class Form(application: Application) : AndroidViewModel(application) {
     var place by mutableStateOf<Place?>(null)
         private set
 
+    /** The one that [place] is about. */
+    var contact by mutableStateOf<String?>(null)
+        private set
+
+    /** A link that was opened and is not answered yet. */
+    var link by mutableStateOf<String?>(null)
+
+    var shownCode by mutableStateOf<InvitationLink?>(null)
+        private set
+
+    /** Who was found by the address book. Null before that. */
+    var matches by mutableStateOf<List<Match>?>(null)
+
     /** The user has seen the warning about this waiting period since the app was opened. */
     var seenWait by mutableStateOf<Long?>(null)
 
@@ -70,6 +86,8 @@ class Form(application: Application) : AndroidViewModel(application) {
                 problem = Problem.Refused(e.code, e.left, e.retryAfter)
             } catch (_: StorageException) {
                 problem = Problem.Text(R.string.problem_storage)
+            } catch (e: KernException) {
+                problem = Problem.Text(problemText(e))
             } finally {
                 busy = false
             }
@@ -123,11 +141,23 @@ class Form(application: Application) : AndroidViewModel(application) {
         sentTo = null
         confirmed = null
         otherPin = ""
+        matches = null
+    }
+
+    suspend fun showCode() {
+        shownCode = account.code(shownCode)
     }
 
     fun go(place: Place?) {
         clear()
         this.place = place
+        // From now on somebody could scan the code.
+        if (place == Place.ADD) account.wake()
+    }
+
+    fun open(place: Place, contact: String) {
+        this.contact = contact
+        go(place)
     }
 
     /** Leaves the place after its work is done. */
@@ -147,9 +177,29 @@ enum class Place(val parent: Place? = null) {
     DELETE(SETTINGS),
     INFO(SETTINGS),
     LICENSES(INFO),
+    BLOCKED(SETTINGS),
+
+    ADD,
+    SCAN(ADD),
+    ADDRESS_BOOK(ADD),
+    REQUESTS,
+    REQUEST(REQUESTS),
+    CONTACT,
+    RENAME(CONTACT),
+    CHECK(CONTACT),
 
     /** From the warning above the chats. */
     STOP,
+}
+
+private fun problemText(e: KernException) = when (e) {
+    is KernException.ReservedName -> R.string.problem_name_reserved
+    is KernException.TooManyLinks -> R.string.problem_too_many_links
+    is KernException.Blocked -> R.string.problem_blocked
+    is KernException.NotClearito -> R.string.problem_not_clearito
+    is KernException.NewerVersion -> R.string.problem_newer_version
+    is KernException.DamagedInvitation -> R.string.problem_damaged_invitation
+    is KernException.Temporary, is KernException.Failed -> R.string.problem_storage
 }
 
 sealed interface Problem {

@@ -12,7 +12,8 @@ mkdir -p ../app/src/main/assets
         sed -E 's/^([^:]+:[^:]+):.* -> (.*)$/\1 \2/; s/^([^:]+:[^:]+):/\1 /' | sort -u |
         while read -r name version; do
             case "$name" in
-                androidx.*|com.google.*|org.jetbrains*|org.jspecify:*) license="Apache-2.0" ;;
+                androidx.*|com.google.*|org.jetbrains*|org.jspecify:*|jakarta.inject:*|javax.inject:*) license="Apache-2.0" ;;
+                org.checkerframework:*) license="MIT" ;;
                 net.java.dev.jna:*) license="Apache-2.0 OR LGPL-2.1-or-later" ;;
                 *) echo "error: license of $name unknown" >&2; exit 1 ;;
             esac

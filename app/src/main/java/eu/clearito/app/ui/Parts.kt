@@ -3,6 +3,8 @@ package eu.clearito.app.ui
 import android.content.Context
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import eu.clearito.app.R
 import eu.clearito.app.data.digits
@@ -150,6 +154,11 @@ private fun problemText(problem: Problem): String = when (problem) {
     is Problem.Refused -> {
         val left = problem.left ?: 0
         when (problem.code) {
+            // There is a limit for each day and one for each month.
+            "too_many_numbers" -> {
+                val today = (problem.retryAfter ?: 0) <= 24 * 60 * 60
+                stringResource(if (today) R.string.problem_numbers_today else R.string.problem_numbers_month)
+            }
             "number_not_supported" -> stringResource(R.string.problem_number)
             "too_many_codes" -> stringResource(R.string.problem_too_many_codes)
             "code_wrong" ->
@@ -199,6 +208,49 @@ fun Field(
 @Composable
 fun PinField(value: String, onChange: (String) -> Unit, label: String, onDone: () -> Unit = {}) =
     Field(value, { onChange(digits(it, 12)) }, label, KeyboardType.NumberPassword, hidden = true, onDone = onDone)
+
+/** A line that leads somewhere. [inset] is its distance from the edge of the screen. */
+@Composable
+fun Entry(
+    title: String,
+    value: String?,
+    onClick: (() -> Unit)?,
+    inset: Dp = 0.dp,
+    background: Color = Color.Transparent,
+    start: @Composable () -> Unit = {},
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(background)
+            .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
+            .heightIn(min = 64.dp)
+            .padding(inset, 10.dp),
+        Arrangement.spacedBy(16.dp),
+        Alignment.CenterVertically,
+    ) {
+        start()
+        Column {
+            Text(title, color = LocalClearColors.current.heading, style = MaterialTheme.typography.titleMedium)
+            if (value != null) Body(value)
+        }
+    }
+}
+
+/** Something that could be an attack. */
+@Composable
+fun Warning(text: String) {
+    val colors = LocalClearColors.current
+    Text(
+        text,
+        Modifier
+            .fillMaxWidth()
+            .border(2.dp, colors.error, RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        colors.error,
+        style = MaterialTheme.typography.bodyLarge,
+    )
+}
 
 /** One of several choices, with what it means. */
 @Composable

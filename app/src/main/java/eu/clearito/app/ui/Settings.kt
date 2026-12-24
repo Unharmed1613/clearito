@@ -1,12 +1,6 @@
 package eu.clearito.app.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,14 +9,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import eu.clearito.app.BuildConfig
 import eu.clearito.app.R
 import eu.clearito.app.data.AppState
+import eu.clearito.app.data.blockedContacts
 import eu.clearito.app.ui.theme.LocalClearColors
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +35,8 @@ fun Settings(form: Form, state: AppState, place: Place) {
         Place.DELETE -> DeleteAccount(form, back)
         Place.INFO -> Info(form, back)
         Place.LICENSES -> Licenses(back)
+        Place.BLOCKED -> Blocked(form, state, back)
+        else -> Unit
     }
 }
 
@@ -72,23 +67,10 @@ private fun Overview(form: Form, state: AppState, back: () -> Unit) {
                 false -> stringResource(R.string.pin_off)
             }
             Entry(stringResource(R.string.pin), pin, { form.go(Place.PIN) })
+            val blocked = blockedContacts(state.contacts).size
+            Entry(stringResource(R.string.blocked), "$blocked".takeIf { blocked > 0 }, { form.go(Place.BLOCKED) })
             Entry(stringResource(R.string.info), null, { form.go(Place.INFO) })
             Entry(stringResource(R.string.delete_account), null, { form.go(Place.DELETE) })
-        }
-    }
-}
-
-@Composable
-private fun Entry(title: String, value: String?, onClick: () -> Unit, start: @Composable () -> Unit = {}) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 64.dp).padding(vertical = 10.dp),
-        Arrangement.spacedBy(16.dp),
-        Alignment.CenterVertically,
-    ) {
-        start()
-        Column {
-            Text(title, color = LocalClearColors.current.heading, style = MaterialTheme.typography.titleMedium)
-            if (value != null) Body(value)
         }
     }
 }
