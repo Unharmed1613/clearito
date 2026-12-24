@@ -9,7 +9,7 @@ use std::fmt;
 
 use clearito_mls_api::ChatId;
 
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet {

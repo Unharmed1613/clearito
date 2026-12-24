@@ -3,7 +3,7 @@
 mod common;
 
 use clearito_chat::{AccountState, ChatEngine, ChatError};
-use common::{KEY, Make, Phone, connected, started};
+use common::{KEY, Make, NOW, Phone, connected, strangers};
 use ed25519_dalek::{Signature, VerifyingKey};
 
 for_all_suites! {
@@ -107,12 +107,14 @@ fn both_sides_know_each_other(make: Make) {
 
 fn nothing_works_without_an_account(make: Make) {
     let (_dir, mut chat) = blank(make);
-    let (mut a, mut b, id) = started(make);
-    let packet = a.chat.send(&id, "hello").unwrap();
-    let package = b.chat.key_packages(1, false).unwrap().remove(0);
-    let record = b.chat.registration().unwrap().record;
-    assert!(matches!(chat.start(&record, &package), Err(ChatError::NoAccount)));
-    assert!(matches!(chat.receive(&packet), Err(ChatError::NoAccount)));
+    assert!(matches!(
+        chat.request(&[1; 16], None, NOW),
+        Err(ChatError::NoAccount)
+    ));
+    assert!(matches!(chat.receive(&[1; 4096], NOW), Err(ChatError::NoAccount)));
+    let invited = chat.invite(clearito_chat::InvitationKind::Link, NOW);
+    assert!(matches!(invited, Err(ChatError::NoAccount)));
+    assert!(chat.next_task(NOW).unwrap().is_none());
     assert!(matches!(chat.key_packages(1, false), Err(ChatError::NoAccount)));
     assert!(matches!(chat.registration(), Err(ChatError::NoAccount)));
     assert!(matches!(chat.sign_login(&[0; 32]), Err(ChatError::NoAccount)));
@@ -122,16 +124,21 @@ fn nothing_works_without_an_account(make: Make) {
 }
 
 fn record_travels_with_the_welcome(make: Make) {
-    let (mut a, mut b, id) = started(make);
-    let packet = clearito_chat::Packet::decode(&a.chat.send(&id, "1").unwrap()).unwrap();
+    let (mut net, mut a, mut b) = strangers(make);
+    a.chat.request(&b.account(), None, NOW).unwrap();
+    a.step(&mut net, NOW);
+    let packet = clearito_chat::Packet::decode(&a.next_packet().unwrap()).unwrap();
     assert_eq!(packet.record, Some(a.chat.registration().unwrap().record));
     // Somebody else's genuine record must not work.
     let forged = clearito_chat::Packet {
         record: Some(Phone::new(make).chat.registration().unwrap().record),
         ..packet.clone()
     };
-    assert!(b.chat.receive(&forged.encode()).is_err());
-    b.reads(&packet.encode(), "1");
+    assert!(b.receive(&forged.encode()).is_err());
+    assert_eq!(
+        b.receive(&packet.encode()).unwrap(),
+        [clearito_chat::Event::ContactsChanged]
+    );
 }
 
 fn last_resort_is_due_every_week(make: Make) {

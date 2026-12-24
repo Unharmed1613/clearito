@@ -13,3 +13,12 @@
 | Account key | Signs the device records of an account. This is what people verify. |
 | Device record | Proof that a device belongs to an account: the device key, signed with the account key. |
 | Login key | Proves to the server that a request comes from the device. Protects no messages. |
+| Contact | Another account the user has dealt with: asked, was asked by, accepted or blocked. |
+| Request | The first message to somebody: asks to become a contact and starts a chat. |
+| Card | What a contact has to know to reach somebody: name, delivery key and envelope key. |
+| Envelope | The outermost layer around a packet. Has one of four sizes and does not say who sent it. |
+| Envelope key | Envelopes for a device are encrypted with it. Signed with the account key. |
+| Delivery key | A secret that contacts share. Whoever has it can deliver envelopes without a login. |
+| Address | The envelope key and the checksum of the delivery key, as the server knows them. |
+| Task | Something that has to go to the server. Stored until it is done. |
+| Invitation | A QR code or a link. Contains the account, the checksum of the account key and a secret that works once. |

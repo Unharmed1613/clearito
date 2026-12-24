@@ -1,10 +1,11 @@
 //! The own account: its state, its keys and its name.
 
-use clearito_wire::{AccountId, DeviceId, clean_name, login_message};
+use clearito_wire::{AccountId, DeviceId, clean_name, is_reserved, login_message};
 use ed25519_dalek::{Signer, SigningKey};
 use rusqlite::{Connection, OptionalExtension};
 use zeroize::Zeroizing;
 
+use crate::contacts;
 use crate::engine::{ChatEngine, ChatError, random_id, write};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +89,7 @@ fn login_secret(tx: &Connection) -> Result<SigningKey, ChatError> {
     Ok(SigningKey::from_bytes(&secret))
 }
 
-fn state(tx: &Connection) -> Result<AccountState, ChatError> {
+pub(crate) fn state(tx: &Connection) -> Result<AccountState, ChatError> {
     let stored: Option<String> = tx
         .query_row("SELECT state FROM account", [], |r| r.get(0))
         .optional()?;
@@ -161,13 +162,21 @@ impl ChatEngine {
         Ok(login_secret(&self.db)?.sign(&message).to_bytes())
     }
 
-    /// Returns the name as it was stored, without invisible characters.
+    /// Returns the name as it was stored, without invisible characters. Every contact gets a new one.
     pub fn set_name(&mut self, name: &str) -> Result<String, ChatError> {
         let name = clean_name(name).map_err(ChatError::Name)?;
-        match self.db.execute("UPDATE account SET name = ?1", [&name])? {
-            0 => Err(ChatError::NoAccount),
-            _ => Ok(name),
+        if is_reserved(&name) {
+            return Err(ChatError::ReservedName);
         }
+        let tx = write(&mut self.db)?;
+        registration(&tx)?;
+        let sql = "UPDATE account SET name = ?1 WHERE name IS NOT ?1";
+        if tx.execute(sql, [&name])? > 0 {
+            tx.execute("UPDATE address SET card_version = card_version + 1", [])?;
+            contacts::send_cards(&tx, 0)?;
+        }
+        tx.commit()?;
+        Ok(name)
     }
 
     pub fn name(&self) -> Result<Option<String>, ChatError> {

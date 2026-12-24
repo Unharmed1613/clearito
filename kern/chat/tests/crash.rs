@@ -6,8 +6,8 @@ mod common;
 use std::path::Path;
 use std::process::Command;
 
-use clearito_chat::{ChatEngine, Event, Packet};
-use common::{KEY, Make, Phone, connected};
+use clearito_chat::{ChatEngine, ContactState, Event, Packet};
+use common::{KEY, Make, NOW, Phone, connected, strangers};
 
 for_all_suites! { crash_while_receiving crash_while_sending crash_while_joining }
 
@@ -42,7 +42,7 @@ fn crash(phone: &mut Phone, make: Make, point: &str, step: &[&Path]) {
 
 /// Receives a packet again after the crash. The server repeats it, because it was never confirmed.
 fn receive_again(phone: &mut Phone, packet: &[u8], point: &str) {
-    let events = phone.chat.receive(packet).unwrap();
+    let events = phone.receive(packet).unwrap();
     let duplicate = events.contains(&Event::Duplicate);
     assert_eq!(duplicate, point == "after_commit", "{point}: {events:?}");
 }
@@ -51,17 +51,17 @@ fn crash_while_receiving(make: Make) {
     for point in POINTS {
         let (mut a, mut b, id) = connected(make);
         // This packet also carries a renewal.
-        let packet = a.chat.send(&id, "important").unwrap();
+        let packet = a.packet(&id, "important");
         assert!(Packet::decode(&packet).unwrap().renewal.is_some());
         let file = b.dir.path().join("packet");
-        std::fs::write(&file, &packet).unwrap();
+        std::fs::write(&file, b.envelope(&packet)).unwrap();
         crash(&mut b, make, point, &["receive".as_ref(), &file]);
 
         receive_again(&mut b, &packet, point);
         assert_eq!(b.texts(&id), ["hello", "hi", "important"], "{point}");
-        let next = a.chat.send(&id, "next").unwrap();
+        let next = a.packet(&id, "next");
         b.reads(&next, "next");
-        let back = b.chat.send(&id, "back").unwrap();
+        let back = b.packet(&id, "back");
         a.reads(&back, "back");
         assert_eq!(a.chat.round(&id).unwrap(), b.chat.round(&id).unwrap());
     }
@@ -69,16 +69,21 @@ fn crash_while_receiving(make: Make) {
 
 fn crash_while_joining(make: Make) {
     for point in POINTS {
-        let (mut a, mut b, id) = common::started(make);
-        let packet = a.chat.send(&id, "first").unwrap();
+        let (mut net, mut a, mut b) = strangers(make);
+        a.chat.request(&b.account(), None, NOW).unwrap();
+        a.step(&mut net, NOW);
+        let packet = a.next_packet().unwrap();
         let file = b.dir.path().join("packet");
-        std::fs::write(&file, &packet).unwrap();
+        std::fs::write(&file, b.envelope(&packet)).unwrap();
         crash(&mut b, make, point, &["receive".as_ref(), &file]);
+        assert_eq!(b.contact(&a.account(), NOW).is_some(), point == "after_commit");
 
         receive_again(&mut b, &packet, point);
-        assert_eq!(b.texts(&id), ["first"], "{point}");
-        let back = b.chat.send(&id, "back").unwrap();
-        a.reads(&back, "back");
+        assert_eq!(b.state(&a.account()), ContactState::Incoming, "{point}");
+        b.chat.accept(&a.account(), NOW).unwrap();
+        let back = b.next_packet().unwrap();
+        a.receive(&back).unwrap();
+        assert_eq!(a.state(&b.account()), ContactState::Accepted);
     }
 }
 
@@ -93,9 +98,9 @@ fn crash_while_sending(make: Make) {
         let stored = a.texts(&id).contains(&"sent while crashing".to_owned());
         assert_eq!(stored, point == "after_commit", "{point}");
 
-        let packet = a.chat.send(&id, "sent again").unwrap();
+        let packet = a.packet(&id, "sent again");
         b.reads(&packet, "sent again");
-        let back = b.chat.send(&id, "back").unwrap();
+        let back = b.packet(&id, "back");
         a.reads(&back, "back");
         assert_eq!(a.chat.round(&id).unwrap(), b.chat.round(&id).unwrap());
     }

@@ -1,4 +1,4 @@
-//! `crash_helper <library> <db> receive <packet file>` or `… send <chat id file> <packet file>`
+//! `crash_helper <library> <db> receive <envelope file>` or `… send <chat id file> <envelope file>`
 //!
 //! Runs one step in its own process, which dies at the point named in CLEARITO_CRASH_AT.
 
@@ -19,12 +19,13 @@ fn main() {
     let mut chat = ChatEngine::open(Path::new(args[1]), &[5; 32], mls).unwrap();
     match args[2..] {
         ["receive", packet] => {
-            chat.receive(&std::fs::read(packet).unwrap()).unwrap();
+            chat.receive(&std::fs::read(packet).unwrap(), 1_800_000_000)
+                .unwrap();
         }
         ["send", id, out] => {
             let id = std::fs::read(id).unwrap().try_into().unwrap();
-            let packet = chat.send(&id, "sent while crashing").unwrap();
-            std::fs::write(out, packet).unwrap();
+            let sent = chat.send(&id, "sent while crashing").unwrap();
+            std::fs::write(out, sent.envelope).unwrap();
         }
         _ => panic!("unknown arguments"),
     }

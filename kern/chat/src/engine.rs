@@ -3,14 +3,17 @@
 use std::fmt;
 use std::path::Path;
 
-use clearito_mls_api::{ChatId, Header, MlsEngine, MlsError, Peer};
+use clearito_mls_api::{ChatId, DeviceId, Header, MlsEngine, MlsError, Peer};
 use clearito_wire::NameError;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
-use crate::account;
+use crate::contacts::{self, ContactState, Row};
+use crate::content::{Content, MessageId};
 use crate::db::{self, DbError};
 use crate::packet::{self, Packet, PacketError};
+use crate::tasks::{self, Kind};
+use crate::{account, address, envelope, invitations};
 
 #[derive(Debug)]
 pub enum ChatError {
@@ -25,6 +28,15 @@ pub enum ChatError {
     /// The keys of a finished account are never replaced.
     AccountExists,
     Name(NameError),
+    /// The name could pass for clearito itself.
+    ReservedName,
+    OwnAccount,
+    UnknownContact,
+    /// Has to be unblocked first.
+    Blocked,
+    /// Only contacts who have accepted can be written to.
+    NotAccepted,
+    TooManyLinks,
 }
 
 impl ChatError {
@@ -49,6 +61,12 @@ impl fmt::Display for ChatError {
             ChatError::NoAccount => f.write_str("no account yet"),
             ChatError::AccountExists => f.write_str("there is an account already"),
             ChatError::Name(e) => e.fmt(f),
+            ChatError::ReservedName => f.write_str("name is reserved"),
+            ChatError::OwnAccount => f.write_str("this is the own account"),
+            ChatError::UnknownContact => f.write_str("unknown contact"),
+            ChatError::Blocked => f.write_str("contact is blocked"),
+            ChatError::NotAccepted => f.write_str("not an accepted contact"),
+            ChatError::TooManyLinks => f.write_str("too many open links"),
         }
     }
 }
@@ -88,9 +106,8 @@ pub struct StoredMessage {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    Joined {
-        chat: ChatId,
-    },
+    /// A contact is new or looks different now.
+    ContactsChanged,
     Message {
         chat: ChatId,
         id: [u8; 16],
@@ -98,11 +115,15 @@ pub enum Event {
     },
     /// The message in this packet had already arrived.
     Duplicate,
-    /// The other device is behind and needs this packet right away.
-    SendNow {
-        chat: ChatId,
-        packet: Vec<u8>,
-    },
+    /// From somebody who may not send this. Nothing of it was stored.
+    Ignored,
+}
+
+/// A message on its way to the other phone.
+pub struct Outgoing {
+    pub device: DeviceId,
+    pub delivery_key: [u8; 32],
+    pub envelope: Vec<u8>,
 }
 
 /// The rules for renewing keys, per chat:
@@ -217,7 +238,7 @@ pub(crate) fn random_id() -> [u8; 16] {
     id
 }
 
-fn hash(bytes: &[u8]) -> [u8; 32] {
+pub(crate) fn hash(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
@@ -226,6 +247,14 @@ impl ChatEngine {
         let mut db = db::open(path, key)?;
         db.execute_batch(account::SCHEMA)?;
         db.execute_batch(SCHEMA)?;
+        for schema in [
+            contacts::SCHEMA,
+            tasks::SCHEMA,
+            address::SCHEMA,
+            invitations::SCHEMA,
+        ] {
+            db.execute_batch(schema)?;
+        }
         account::check_library(&db, mls.name())?;
         mls.migrate(&mut db)?;
         Ok(Self { db, mls })
@@ -239,42 +268,29 @@ impl ChatEngine {
         Ok(packages)
     }
 
-    /// `record` and `key_package` of the other device, as the server handed them out.
-    pub fn start(&mut self, record: &[u8], key_package: &[u8]) -> Result<ChatId, ChatError> {
-        let chat = random_id();
-        let tx = write(&mut self.db)?;
-        account::registration(&tx)?;
-        let (welcome, peer) = self.mls.start_chat(&tx, &chat, record, key_package)?;
-        insert_chat(&tx, &chat, &peer, Some(welcome))?;
-        tx.commit()?;
-        Ok(chat)
-    }
-
     /// Who the other side of the chat is.
     pub fn peer(&self, chat: &ChatId) -> Result<Peer, ChatError> {
-        let sql = "SELECT peer_account, peer_device, peer_key FROM chats WHERE chat = ?1";
-        let peer = self.db.query_row(sql, [chat], |r| {
-            Ok(Peer {
-                account: r.get(0)?,
-                device: r.get(1)?,
-                account_key: r.get(2)?,
-            })
-        });
-        peer.optional()?.ok_or(ChatError::UnknownChat)
+        peer(&self.db, chat)
     }
 
-    /// Stores the message and returns the encoded packet for the other device.
-    pub fn send(&mut self, chat: &ChatId, text: &str) -> Result<Vec<u8>, ChatError> {
+    /// Stores the message and returns it in an envelope for the other phone.
+    pub fn send(&mut self, chat: &ChatId, text: &str) -> Result<Outgoing, ChatError> {
         let tx = write(&mut self.db)?;
+        let mls = &*self.mls;
         let mut state = State::load(&tx, chat)?.ok_or(ChatError::UnknownChat)?;
+        let row = Row::load(&tx, &peer(&tx, chat)?.account)?.ok_or(ChatError::NotAccepted)?;
+        let usable = row.state == ContactState::Accepted && row.chat == Some(*chat);
+        let (Some(device), Some(delivery_key), true) = (row.device, row.delivery_key, usable) else {
+            return Err(ChatError::NotAccepted);
+        };
         if state.may_renew && state.peer_seen && state.pending_renewal.is_none() {
-            state.pending_renewal = Some(self.mls.renew(&tx, chat)?);
+            state.pending_renewal = Some(mls.renew(&tx, chat)?);
             state.may_renew = false;
             state.save(&tx, chat)?;
         }
         let id = random_id();
-        let message = self.mls.encrypt(&tx, chat, &[&id, text.as_bytes()].concat())?;
-        let packet = state.packet(&tx, chat, Some(message))?;
+        let content = Content::Text(text.into()).encode(&id);
+        let envelope = seal(&tx, mls, &row, chat, Some(&content))?;
         crash_point("after_mls");
         tx.execute(
             "INSERT INTO messages (chat, id, mine, text) VALUES (?1, ?2, 1, ?3)",
@@ -284,11 +300,20 @@ impl ChatEngine {
         crash_point("before_commit");
         tx.commit()?;
         crash_point("after_commit");
-        Ok(packet)
+        Ok(Outgoing {
+            device,
+            delivery_key,
+            envelope,
+        })
     }
 
-    /// Processes a packet completely or, after an error, not at all.
-    pub fn receive(&mut self, packet: &[u8]) -> Result<Vec<Event>, ChatError> {
+    /// Processes an envelope completely or, after an error, not at all.
+    pub fn receive(&mut self, envelope: &[u8], now: i64) -> Result<Vec<Event>, ChatError> {
+        let tx = write(&mut self.db)?;
+        let mls = &*self.mls;
+        let own = account::registration(&tx)?;
+        let keys = address::privates(&tx, now)?;
+        let packet = envelope::unwrap(mls, &own.device, &keys, envelope)?;
         let Packet {
             chat,
             welcome,
@@ -296,21 +321,28 @@ impl ChatEngine {
             renewal,
             message,
             ..
-        } = Packet::decode(packet)?;
-        let tx = write(&mut self.db)?;
-        let mls = &*self.mls;
-        let mut events = Vec::new();
+        } = Packet::decode(&packet)?;
 
-        let mut state = match (State::load(&tx, &chat)?, welcome.zip(record)) {
+        let known = State::load(&tx, &chat)?;
+        let joined = known.is_none();
+        let sender = match (&known, &record) {
+            (Some(_), _) => peer(&tx, &chat)?,
+            (None, Some(record)) => mls.verify_record(record)?,
+            (None, None) => return Err(ChatError::UnknownChat),
+        };
+        let row = Row::load(&tx, &sender.account)?;
+        let blocked = row.is_some_and(|row| row.state == ContactState::Blocked);
+        if blocked || sender.account == own.account {
+            return Ok(vec![Event::Ignored]);
+        }
+        let mut state = match (known, welcome.zip(record)) {
             (Some(state), _) => state,
             (None, Some((welcome, record))) => {
-                account::registration(&tx)?;
                 let (joined, peer) = mls.join_chat(&tx, &welcome, &record)?;
                 if joined != chat {
                     return Err(MlsError::Invalid("welcome belongs to another chat".into()).into());
                 }
                 insert_chat(&tx, &chat, &peer, None)?;
-                events.push(Event::Joined { chat });
                 State::load(&tx, &chat)?.ok_or(ChatError::UnknownChat)?
             }
             (None, None) => return Err(ChatError::UnknownChat),
@@ -328,35 +360,47 @@ impl ChatEngine {
             }
         }
 
+        let mut content = None;
+        let mut duplicate = false;
         if let Some(message) = message {
             let new = tx.execute(
                 "INSERT INTO seen (chat, hash) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
                 (chat, hash(&message)),
             )?;
-            if new == 0 {
-                events.push(Event::Duplicate);
-            } else {
+            duplicate = new == 0;
+            if !duplicate {
                 let decrypted = mls.decrypt(&tx, &chat, &message)?;
                 crash_point("after_mls");
                 state.peer_seen = true;
                 state.pending_welcome = None;
-                events.push(store(&tx, &chat, &decrypted.plaintext)?);
-                crash_point("after_message_insert");
                 if state.pending_renewal.is_some() {
                     if decrypted.round == mls.round(&tx, &chat)? {
                         state.pending_renewal = None;
                         mls.forget_previous_round(&tx, &chat)?;
                     } else {
-                        events.push(Event::SendNow {
-                            chat,
-                            packet: state.packet(&tx, &chat, None)?,
-                        });
+                        // They are behind and need the renewal right away.
+                        tasks::enqueue(&tx, &sender.account, Kind::Renewal, None, now)?;
                     }
                 }
+                content = Some(Content::decode(&decrypted.plaintext)?);
             }
         }
-
         state.save(&tx, &chat)?;
+
+        // Last, because it may delete this chat or others.
+        let events = match content {
+            Some(content) => contacts::handle(&tx, mls, &sender, &chat, content, now)?,
+            None if duplicate => Some(vec![Event::Duplicate]),
+            None if joined => None,
+            None => Some(vec![]),
+        };
+        crash_point("after_message_insert");
+        let events = match events {
+            Some(events) => events,
+            // Not even the chat remains.
+            None if joined => return Ok(vec![Event::Ignored]),
+            None => vec![Event::Ignored],
+        };
         crash_point("before_commit");
         tx.commit()?;
         crash_point("after_commit");
@@ -391,8 +435,38 @@ pub(crate) fn write(db: &mut Connection) -> Result<Transaction<'_>, ChatError> {
     Ok(db.transaction_with_behavior(TransactionBehavior::Immediate)?)
 }
 
+fn peer(tx: &Connection, chat: &ChatId) -> Result<Peer, ChatError> {
+    let sql = "SELECT peer_account, peer_device, peer_key FROM chats WHERE chat = ?1";
+    let peer = tx.query_row(sql, [chat], |r| {
+        Ok(Peer {
+            account: r.get(0)?,
+            device: r.get(1)?,
+            account_key: r.get(2)?,
+        })
+    });
+    peer.optional()?.ok_or(ChatError::UnknownChat)
+}
+
+/// Puts a message, and everything the other side may still need, into an envelope.
+pub(crate) fn seal(
+    tx: &Transaction,
+    mls: &dyn MlsEngine,
+    row: &Row,
+    chat: &ChatId,
+    content: Option<&[u8]>,
+) -> Result<Vec<u8>, ChatError> {
+    let (Some(device), Some(key)) = (&row.device, &row.envelope_key) else {
+        return Err(ChatError::UnknownContact);
+    };
+    let state = State::load(tx, chat)?.ok_or(ChatError::UnknownChat)?;
+    let message = content
+        .map(|content| mls.encrypt(tx, chat, content))
+        .transpose()?;
+    envelope::wrap(mls, device, key, &state.packet(tx, chat, message)?)
+}
+
 /// The side that has a welcome to send started the chat and renews first.
-fn insert_chat(
+pub(crate) fn insert_chat(
     tx: &Connection,
     chat: &ChatId,
     peer: &Peer,
@@ -413,11 +487,14 @@ fn insert_chat(
     Ok(())
 }
 
-/// Stores a received message. The plaintext is the message id (16 bytes) and the text.
-fn store(tx: &Connection, chat: &ChatId, plaintext: &[u8]) -> Result<Event, ChatError> {
-    let malformed = || MlsError::Invalid("message content".into());
-    let (id, text) = plaintext.split_first_chunk::<16>().ok_or_else(malformed)?;
-    let text = std::str::from_utf8(text).map_err(|_| malformed())?;
+pub(crate) fn delete_chat(tx: &Transaction, mls: &dyn MlsEngine, chat: &ChatId) -> Result<(), ChatError> {
+    mls.delete_chat(tx, chat)?;
+    tx.execute("DELETE FROM chats WHERE chat = ?1", [chat])?;
+    Ok(())
+}
+
+/// Stores a received message.
+pub(crate) fn store(tx: &Connection, chat: &ChatId, id: &MessageId, text: &str) -> Result<Event, ChatError> {
     let new = tx.execute(
         "INSERT INTO messages (chat, id, mine, text) VALUES (?1, ?2, 0, ?3) ON CONFLICT DO NOTHING",
         (chat, id, text),

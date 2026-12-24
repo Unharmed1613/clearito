@@ -463,12 +463,14 @@ dependencies = [
 name = "clearito-chat"
 version = "0.1.0"
 dependencies = [
+ "ciborium",
  "clearito-mls-api",
  "clearito-mls-openmls",
  "clearito-wire",
  "ed25519-dalek",
  "getrandom",
  "rusqlite",
+ "serde",
  "sha2",
  "tempfile",
  "zeroize",
