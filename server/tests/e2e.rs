@@ -73,6 +73,8 @@ impl App {
         let last = encode(self.core.key_packages(1, true).unwrap()).remove(0);
         let body = json!({ "packages": packages, "last_resort": last });
         assert_eq!(s.call("PUT", "/packages", &token, body).ok()["left"], 30);
+        let address = json!({ "envelope_key": "AAAA", "delivery_hash": b64(&[0; 32]), "keep_previous": true });
+        s.call("PUT", "/address", &token, address).ok();
     }
 
     fn account(&self) -> [u8; 16] {
@@ -95,7 +97,9 @@ impl App {
     }
 
     fn send(&mut self, s: &Server, chat: [u8; 16], text: &str) {
-        let packet = self.core.send(&chat, text).unwrap();
+        let mut packet = self.core.send(&chat, text).unwrap();
+        packet.push(1);
+        packet.resize(32_768, 0);
         let device = hex(&self.core.peer(&chat).unwrap().device);
         s.raw("POST", &format!("/queue/{device}"), &self.token(s), packet)
             .ok();
@@ -111,7 +115,9 @@ impl App {
             .as_array()
             .unwrap()
         {
-            for event in self.core.receive(&unb64(&entry["packet"])).unwrap() {
+            let mut packet = unb64(&entry["packet"]);
+            packet.truncate(packet.iter().rposition(|b| *b != 0).unwrap());
+            for event in self.core.receive(&packet).unwrap() {
                 if let Event::Message { text, .. } = event {
                     texts.push(text);
                 }

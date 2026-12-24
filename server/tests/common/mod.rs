@@ -2,13 +2,14 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use clearito_server::{App, Clock, Secrets, Settings, SmsError, SmsSender};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 pub const N1: &str = "+49 171 3920001";
@@ -19,6 +20,13 @@ pub const MINUTE: i64 = 60;
 pub const DAY: i64 = 86_400;
 /// 2027-01-10 12:00 UTC
 pub const START: i64 = 1_799_582_400;
+
+/// A packet as large as the smallest envelope. The zeros are removed by [`Server::waiting`].
+pub fn padded(content: &[u8]) -> Vec<u8> {
+    let mut envelope = content.to_vec();
+    envelope.resize(4096, 0);
+    envelope
+}
 
 /// Keeps the messages instead of sending them.
 #[derive(Default)]
@@ -113,8 +121,14 @@ impl Server {
 
     /// Stops the server and starts it again with the same files.
     pub fn restart(self) -> Server {
+        self.restart_after(|_| {})
+    }
+
+    /// `work` gets the folder with the files while the server is not running.
+    pub fn restart_after(self, work: impl FnOnce(&Path)) -> Server {
         let (dir, clock) = (self.dir.clone(), self.clock.clone());
         drop(self);
+        work(&dir.path().join("data"));
         Server::open(dir, Settings::default(), clock)
     }
 
@@ -123,12 +137,24 @@ impl Server {
     }
 
     pub fn raw(&self, method: &str, path: &str, token: &str, body: Vec<u8>) -> Reply {
+        let bearer = format!("Bearer {token}");
+        let headers = [("Authorization", &bearer[..])];
+        self.with_headers(method, path, &headers[token.is_empty().into()..], body)
+    }
+
+    pub fn with_headers(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> Reply {
         let mut request = ureq::http::Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.url))
             .header("Content-Type", "application/json");
-        if !token.is_empty() {
-            request = request.header("Authorization", format!("Bearer {token}"));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
         }
         let response = match method {
             "GET" | "DELETE" => self.agent.run(request.body(()).unwrap()),
@@ -214,12 +240,20 @@ impl Server {
         self.log_in(phone).ok()["token"].as_str().unwrap().into()
     }
 
-    /// A phone with a new account.
+    /// A phone with a new account that others can reach.
     pub fn new_account(&self, number: &str) -> Phone {
         let phone = Phone::new();
         self.register(&phone, &self.ticket(number), "new", None)
             .ok();
+        self.set_address(&phone, true).ok();
         phone
+    }
+
+    pub fn set_address(&self, phone: &Phone, keep_previous: bool) -> Reply {
+        let body = json!({ "envelope_key": b64(&phone.envelope_key),
+                           "delivery_hash": b64(&Sha256::digest(phone.delivery_key)),
+                           "keep_previous": keep_previous });
+        self.call("PUT", "/address", &self.token(phone), body)
     }
 
     pub fn status(&self, phone: &Phone) -> Value {
@@ -256,17 +290,33 @@ impl Server {
         self.call("POST", &path, &self.token(by), json!({}))
     }
 
-    pub fn send(&self, from: &Phone, to: &Phone, packet: &[u8]) -> Reply {
+    /// With a login, as for a request.
+    pub fn send(&self, from: &Phone, to: &Phone, content: &[u8]) -> Reply {
         let path = format!("/queue/{}", hex(&to.device));
-        self.raw("POST", &path, &self.token(from), packet.into())
+        self.raw("POST", &path, &self.token(from), padded(content))
     }
 
-    /// Ids and packets.
+    /// Without a login.
+    pub fn deliver(&self, to: &Phone, key: &[u8], content: &[u8]) -> Reply {
+        let path = format!("/queue/{}", hex(&to.device));
+        self.with_headers(
+            "POST",
+            &path,
+            &[("Delivery-Key", &b64(key))],
+            padded(content),
+        )
+    }
+
+    /// Ids and contents.
     pub fn waiting(&self, phone: &Phone) -> Vec<(String, Vec<u8>)> {
         let list = self
             .call("GET", "/queue", &self.token(phone), Value::Null)
             .ok();
-        let entry = |v: &Value| (v["id"].as_str().unwrap().to_owned(), unb64(&v["packet"]));
+        let entry = |v: &Value| {
+            let mut content = unb64(&v["packet"]);
+            content.truncate(content.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1));
+            (v["id"].as_str().unwrap().to_owned(), content)
+        };
         list.as_array().unwrap().iter().map(entry).collect()
     }
 }
@@ -278,6 +328,8 @@ pub struct Phone {
     pub device: [u8; 16],
     pub key: SigningKey,
     pub record: Vec<u8>,
+    pub envelope_key: Vec<u8>,
+    pub delivery_key: [u8; 32],
 }
 
 fn random<const N: usize>() -> [u8; N] {
@@ -293,6 +345,8 @@ impl Phone {
             device: random(),
             key: SigningKey::from_bytes(&random()),
             record: random::<40>().into(),
+            envelope_key: random::<50>().into(),
+            delivery_key: random(),
         }
     }
 

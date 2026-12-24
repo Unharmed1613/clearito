@@ -1,6 +1,7 @@
 //! Requests and responses of the server. Bytes travel as Base64, ids as 32 hex digits, times as
 //! Unix seconds.
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use serde::{Deserialize, Serialize};
 
 use crate::{AccountId, DeviceId};
@@ -49,6 +50,12 @@ pub fn from_hex(text: &str) -> Option<[u8; 16]> {
 /// Bytes inside a list or an optional field.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Blob(#[serde(with = "b64")] pub Vec<u8>);
+
+impl Blob {
+    pub fn from_base64(text: &str) -> Option<Blob> {
+        BASE64_STANDARD.decode(text).ok().map(Blob)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RequestCode {
@@ -155,6 +162,8 @@ pub struct AccountStatus {
     pub wait_until: Option<i64>,
     pub wait_over: bool,
     pub packages_left: u32,
+    /// Whether the server has the keys others need to reach this device.
+    pub address_known: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,6 +210,30 @@ pub struct Taken {
     pub record: Vec<u8>,
     #[serde(with = "b64")]
     pub package: Vec<u8>,
+    #[serde(with = "b64")]
+    pub envelope_key: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetAddress {
+    /// Signed with the account key.
+    #[serde(with = "b64")]
+    pub envelope_key: Vec<u8>,
+    /// SHA-256 of the delivery key.
+    #[serde(with = "b64")]
+    pub delivery_hash: [u8; 32],
+    /// Whether the previous delivery key works for some more days.
+    pub keep_previous: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Address {
+    #[serde(with = "id")]
+    pub device: DeviceId,
+    #[serde(with = "b64")]
+    pub record: Vec<u8>,
+    #[serde(with = "b64")]
+    pub envelope_key: Vec<u8>,
 }
 
 /// One entry of the queue, oldest first.
@@ -238,6 +271,9 @@ pub enum ErrorCode {
     TooLarge,
     TooMany,
     Unreachable,
+    DeliveryKeyInvalid,
+    TooManyRequests,
+    TooManyNumbers,
     /// The request does not have the expected form.
     BadRequest,
     NotFound,
@@ -295,7 +331,9 @@ mod tests {
     #[test]
     fn malformed_values_are_rejected() {
         let take = |device: &str, package: &str| {
-            from_value::<Taken>(json!({ "device": device, "record": "", "package": package }))
+            from_value::<Taken>(
+                json!({ "device": device, "record": "", "package": package, "envelope_key": "" }),
+            )
         };
         assert!(take(&"ab".repeat(16), "AAE=").is_ok());
         for bad in ["", "ab", &"g0".repeat(16), &"ab".repeat(17), &"ä".repeat(16)] {

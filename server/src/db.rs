@@ -71,25 +71,42 @@ const QUEUE: &str = "
     ) STRICT;
     CREATE INDEX queue_device ON queue (device);";
 
+/// How many phone numbers an account has looked for in a month, but not which.
+const ACCOUNTS_2: &str = "
+    ALTER TABLE accounts ADD COLUMN matched_month INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE accounts ADD COLUMN matched_numbers INTEGER NOT NULL DEFAULT 0;";
+
+const QUEUE_2: &str = "
+    CREATE TABLE addresses (
+        device BLOB PRIMARY KEY,
+        envelope_key BLOB NOT NULL,
+        delivery_hash BLOB NOT NULL,
+        previous_hash BLOB,
+        previous_until INTEGER
+    ) STRICT, WITHOUT ROWID;";
+
 pub(crate) fn open_accounts(dir: &Path) -> Result<Connection, DbError> {
-    open(&dir.join("konten.sqlite"), ACCOUNTS)
+    open(&dir.join("konten.sqlite"), &[ACCOUNTS, ACCOUNTS_2])
 }
 
 pub(crate) fn open_queue(dir: &Path) -> Result<Connection, DbError> {
-    open(&dir.join("warteschlange.sqlite"), QUEUE)
+    open(&dir.join("warteschlange.sqlite"), &[QUEUE, QUEUE_2])
 }
 
-fn open(file: &Path, schema: &str) -> Result<Connection, DbError> {
+/// Every step leads to the next version of the schema. New files take all of them.
+fn open(file: &Path, steps: &[&str]) -> Result<Connection, DbError> {
     let db = Connection::open(file)?;
     db.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
     db.query_row("PRAGMA secure_delete = ON", [], |_| Ok(()))?;
     db.execute_batch("PRAGMA foreign_keys = ON;")?;
-    match db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
-        0 => db.execute_batch(&format!(
-            "BEGIN IMMEDIATE; {schema} PRAGMA user_version = 1; COMMIT;"
-        ))?,
-        1 => {}
-        _ => return Err(DbError::NewerSchema),
+    let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let missing = steps.get(version as usize..).ok_or(DbError::NewerSchema)?;
+    if !missing.is_empty() {
+        db.execute_batch(&format!(
+            "BEGIN IMMEDIATE; {} PRAGMA user_version = {}; COMMIT;",
+            missing.concat(),
+            steps.len()
+        ))?;
     }
     Ok(db)
 }

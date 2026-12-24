@@ -60,7 +60,8 @@ fn leftovers_of_a_crash_are_removed() {
     s.take(&stays, &gone).fails(404, "unreachable");
     s.app.clean_up().unwrap();
     let queue = Connection::open(s.data("warteschlange.sqlite")).unwrap();
-    assert_eq!((rows(&queue, "packages"), rows(&queue, "queue")), (2, 1));
+    let left = ["packages", "queue", "addresses"].map(|table| rows(&queue, table));
+    assert_eq!(left, [2, 1, 1]);
     assert_eq!(s.waiting(&stays).len(), 1);
 }
 

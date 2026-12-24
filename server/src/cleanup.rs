@@ -25,6 +25,11 @@ impl App {
             let queue = self.queue();
             queue.execute("DELETE FROM packages WHERE expires <= ?1", [now])?;
             queue.execute("DELETE FROM queue WHERE expires <= ?1", [now])?;
+            queue.execute(
+                "UPDATE addresses SET previous_hash = NULL, previous_until = NULL
+                 WHERE previous_until <= ?1",
+                [now],
+            )?;
         }
         self.delete_queues(&self.devices_without_account(&accounts)?)?;
         empty_wal(&accounts)?;
@@ -58,8 +63,10 @@ impl App {
         accounts: &rusqlite::Connection,
     ) -> Result<Vec<DeviceId>, DbError> {
         let queue = self.queue();
-        let mut query =
-            queue.prepare("SELECT device FROM packages UNION SELECT device FROM queue")?;
+        let mut query = queue.prepare(
+            "SELECT device FROM packages UNION SELECT device FROM queue
+             UNION SELECT device FROM addresses",
+        )?;
         let mut exists = accounts.prepare("SELECT 1 FROM devices WHERE device = ?1")?;
         let mut gone = Vec::new();
         for device in query.query_map([], |r| r.get(0))? {

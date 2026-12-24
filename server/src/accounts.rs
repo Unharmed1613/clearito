@@ -13,6 +13,7 @@ use clearito_wire::{AccountId, DeviceId, login_message, month_of};
 use ed25519_dalek::{Signature, VerifyingKey};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior};
 
+use crate::address::envelope_key;
 use crate::error::{ApiError, Body};
 use crate::pin::{Side, Wait};
 use crate::secrets::NumberHash;
@@ -344,13 +345,15 @@ pub(crate) async fn status(
     let db = app.accounts();
     let row = own_account(&db, &session)?;
     let wait = app.wait(&row);
+    let queue = app.queue();
     Ok(Json(AccountStatus {
         findable: row.findable,
         pin: row.pin_hash.is_some(),
         pin_locked: row.pin_hash.is_some() && row.failures_device >= app.settings().pin_attempts,
         wait_until: wait.until(),
         wait_over: matches!(wait, Wait::Over(_)),
-        packages_left: app.packages_left(&app.queue(), &session.device)?,
+        packages_left: app.packages_left(&queue, &session.device)?,
+        address_known: envelope_key(&queue, &session.device)?.is_some(),
     }))
 }
 

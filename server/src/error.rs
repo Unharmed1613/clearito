@@ -24,8 +24,9 @@ impl ApiError {
         error
     }
 
-    pub fn too_many_codes(retry_after: i64) -> ApiError {
-        let mut error = ApiError::from(ErrorCode::TooManyCodes);
+    /// `retry_after` in seconds.
+    pub fn retry_after(code: ErrorCode, retry_after: i64) -> ApiError {
+        let mut error = ApiError::from(code);
         error.0.retry_after = Some(retry_after);
         error
     }
@@ -81,14 +82,16 @@ impl IntoResponse for ApiError {
             E::CodeWrong | E::TicketInvalid | E::PinRequired | E::PinWrong | E::PinLocked => {
                 StatusCode::FORBIDDEN
             }
-            E::Replaced | E::SignatureWrong => StatusCode::FORBIDDEN,
+            E::Replaced | E::SignatureWrong | E::DeliveryKeyInvalid => StatusCode::FORBIDDEN,
             E::ExistingPinRequired | E::ExistingPinWrong | E::ExistingPinLocked => {
                 StatusCode::FORBIDDEN
             }
             E::Unknown | E::Unreachable | E::NotFound => StatusCode::NOT_FOUND,
             E::ModeMismatch | E::NoPin | E::NumberInUse | E::TooMany => StatusCode::CONFLICT,
             E::CodeExpired | E::Deleted => StatusCode::GONE,
-            E::TooManyCodes => StatusCode::TOO_MANY_REQUESTS,
+            E::TooManyCodes | E::TooManyRequests | E::TooManyNumbers => {
+                StatusCode::TOO_MANY_REQUESTS
+            }
             E::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (status, Json(self.0)).into_response()

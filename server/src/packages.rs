@@ -3,12 +3,14 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use clearito_wire::DeviceId;
 use clearito_wire::api::{ErrorCode, PackagesLeft, Queued, StorePackages, Taken, from_hex};
+use clearito_wire::{DeviceId, ENVELOPE_SIZES};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
-use crate::accounts::{Session, is_deleted};
+use crate::accounts::Session;
+use crate::address::{Permission, envelope_key};
 use crate::error::{ApiError, Body, Raw};
+use crate::limits::Limit;
 use crate::{App, DAY, MAX_PACKAGES_BODY, days, full_hour, random};
 
 const MAX_PACKAGE: usize = 16 * 1024;
@@ -20,11 +22,11 @@ const MAX_QUEUE: i64 = 5000;
 /// The app asks again until nothing is left.
 const MAX_FETCH: i64 = 100;
 
-fn id(text: &str) -> Result<[u8; 16], ApiError> {
+pub(crate) fn id(text: &str) -> Result<[u8; 16], ApiError> {
     from_hex(text).ok_or(ErrorCode::BadRequest.into())
 }
 
-fn device_exists(accounts: &Connection, device: &DeviceId) -> rusqlite::Result<bool> {
+pub(crate) fn device_exists(accounts: &Connection, device: &DeviceId) -> rusqlite::Result<bool> {
     let sql = "SELECT EXISTS (SELECT 1 FROM devices WHERE device = ?1)";
     accounts.query_row(sql, [device], |r| r.get(0))
 }
@@ -48,6 +50,7 @@ impl App {
         for device in devices {
             tx.execute("DELETE FROM packages WHERE device = ?1", [device])?;
             tx.execute("DELETE FROM queue WHERE device = ?1", [device])?;
+            tx.execute("DELETE FROM addresses WHERE device = ?1", [device])?;
         }
         tx.commit()
     }
@@ -98,25 +101,15 @@ pub(crate) async fn store(
 /// Hands out a key package, so that the caller can start a chat. Single-use ones come first.
 pub(crate) async fn take(
     State(app): State<App>,
-    _session: Session,
+    session: Session,
     Path(account): Path<String>,
 ) -> Result<Json<Taken>, ApiError> {
     let account = id(&account)?;
     let accounts = app.accounts();
-    let device: Option<(DeviceId, Vec<u8>)> = accounts
-        .query_row(
-            "SELECT device, record FROM devices WHERE account = ?1",
-            [account],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let Some((device, record)) = device else {
-        return Err(match is_deleted(&accounts, &account)? {
-            true => ErrorCode::Deleted.into(),
-            false => ErrorCode::Unreachable.into(),
-        });
-    };
     let mut db = app.queue();
+    app.count(&session.account, Limit::Take, 1)?;
+    let (device, record) = app.find_device(&accounts, &account)?;
+    let envelope_key = envelope_key(&db, &device)?.ok_or(ErrorCode::Unreachable)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let found: Option<(i64, bool, Vec<u8>)> = tx
         .query_row(
@@ -135,31 +128,41 @@ pub(crate) async fn take(
         device,
         record,
         package,
+        envelope_key,
     }))
 }
 
-/// TEMPORARY until stage 3: the login reveals the sender to the running server. It is not stored.
-/// With the sealed envelope, a delivery key replaces the login.
+/// With a delivery key the server does not learn who sends. A login is only needed for a request or
+/// when the key is out of date, and is not stored.
 pub(crate) async fn deliver(
     State(app): State<App>,
-    _session: Session,
+    permission: Permission,
     Path(device): Path<String>,
-    Raw(packet): Raw,
+    Raw(envelope): Raw,
 ) -> Result<StatusCode, ApiError> {
     let device = id(&device)?;
+    if !ENVELOPE_SIZES.contains(&envelope.len()) {
+        return Err(ErrorCode::BadRequest.into());
+    }
     let accounts = app.accounts();
     if !device_exists(&accounts, &device)? {
         return Err(ErrorCode::Unreachable.into());
     }
     let db = app.queue();
+    if let Permission::DeliveryKey(key) = &permission {
+        app.check_delivery_key(&db, &device, key)?;
+    }
     let sql = "SELECT count(*) FROM queue WHERE device = ?1";
     if db.query_row(sql, [device], |r| r.get::<_, i64>(0))? >= MAX_QUEUE {
         return Err(ErrorCode::TooMany.into());
     }
+    if let Permission::Login(session) = &permission {
+        app.count(&session.account, Limit::Delivery, 1)?;
+    }
     let expires = full_hour(app.now() + days(app.settings().queue_days));
     db.execute(
         "INSERT INTO queue (device, id, packet, expires) VALUES (?1, ?2, ?3, ?4)",
-        (device, random::<16>(), &packet[..], expires),
+        (device, random::<16>(), &envelope[..], expires),
     )?;
     Ok(StatusCode::NO_CONTENT)
 }

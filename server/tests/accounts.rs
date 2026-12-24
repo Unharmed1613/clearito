@@ -14,7 +14,8 @@ fn register_and_log_in() {
         (real - answer["time"].as_i64().unwrap()).abs() < 10,
         "{answer}"
     );
-    let status = json!({ "findable": false, "pin": false, "pin_locked": false, "wait_over": false, "packages_left": 0 });
+    let status = json!({ "findable": false, "pin": false, "pin_locked": false, "wait_over": false, "packages_left": 0,
+                         "address_known": true });
     assert_eq!(s.status(&phone), status);
     s.call(
         "PUT",
@@ -198,10 +199,12 @@ fn delete_removes_everything() {
     assert_eq!(s.existing(N1), Value::Null);
     s.new_account(N1);
     let queue = rusqlite::Connection::open(s.data("warteschlange.sqlite")).unwrap();
-    for table in ["packages", "queue"] {
-        let count = format!("SELECT count(*) FROM {table}");
+    for table in ["packages", "queue", "addresses"] {
+        let count = format!("SELECT count(*) FROM {table} WHERE device = ?1");
         assert_eq!(
-            queue.query_row(&count, [], |r| r.get::<_, i64>(0)).unwrap(),
+            queue
+                .query_row(&count, [phone.device], |r| r.get::<_, i64>(0))
+                .unwrap(),
             0,
             "{table}"
         );

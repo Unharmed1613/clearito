@@ -2,11 +2,13 @@
 //! name or, once an SMS code is sent, a phone number.
 
 mod accounts;
+mod address;
 mod cleanup;
 mod clock;
 mod codes;
 mod db;
 mod error;
+mod limits;
 mod packages;
 mod pin;
 mod secrets;
@@ -85,6 +87,15 @@ pub struct Settings {
     /// How long the account can be recovered without the PIN after that.
     pub wait_valid_days: u32,
     pub queue_days: u32,
+    /// Envelopes an account may send with a login.
+    pub requests_per_day: u32,
+    pub takes_per_day: u32,
+    pub lookups_per_day: u32,
+    /// Phone numbers an account may look for.
+    pub numbers_per_day: u32,
+    pub numbers_per_month: u32,
+    /// How long a delivery key still works after a regular change.
+    pub previous_key_days: u32,
     /// How long the ids of deleted accounts are kept, so that a backup does not bring them back.
     pub deleted_id_days: u32,
     /// The same for a legal reason, if there is one.
@@ -104,6 +115,12 @@ impl Default for Settings {
             wait_days: 7,
             wait_valid_days: 7,
             queue_days: 7,
+            requests_per_day: 30,
+            takes_per_day: 60,
+            lookups_per_day: 60,
+            numbers_per_day: 3000,
+            numbers_per_month: 10_000,
+            previous_key_days: 7,
             deleted_id_days: 14,
             keep_deleted_days: 0,
         }
@@ -188,6 +205,8 @@ impl App {
             .route("/account/number", put(accounts::set_number))
             .route("/packages", put(packages::store))
             .route("/packages/{account}/take", post(packages::take))
+            .route("/address", put(address::set))
+            .route("/address/{account}", get(address::get))
             .route("/queue", get(packages::waiting))
             // Path parameters need the same name: a device to post to, a packet to delete.
             .route("/queue/{id}", post(packages::deliver))

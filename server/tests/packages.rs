@@ -46,6 +46,7 @@ fn each_package_is_handed_out_once_then_the_last_resort() {
     let first = take();
     assert_eq!(first["device"], hex(&a.device));
     assert_eq!(unb64(&first["record"]), a.record);
+    assert_eq!(unb64(&first["envelope_key"]), a.envelope_key);
     assert_eq!(unb64(&first["package"]), b"one");
     for expected in [&b"two"[..], b"last", b"last"] {
         assert_eq!(unb64(&take()["package"]), expected);
@@ -90,7 +91,8 @@ fn packages_need_a_login() {
     for (method, path) in [
         ("POST", format!("/packages/{account}/take")),
         ("PUT", "/packages".into()),
-        ("POST", format!("/queue/{device}")),
+        ("PUT", "/address".into()),
+        ("GET", format!("/address/{account}")),
         ("GET", "/queue".into()),
         ("DELETE", format!("/queue/{device}")),
         ("POST", "/account/opened".into()),
@@ -143,7 +145,7 @@ fn expired_packages_are_not_handed_out() {
 #[test]
 fn sizes_are_limited() {
     let s = Server::start();
-    let (a, b) = (s.new_account(N1), s.new_account(N2));
+    let a = s.new_account(N1);
     let largest = vec![1; 16 * 1024];
     let too_large = vec![1; 16 * 1024 + 1];
     s.store_packages(&a, &[&largest], Some(&largest)).ok();
@@ -154,7 +156,4 @@ fn sizes_are_limited() {
     s.store_packages(&a, &[&b"p"[..]; 99], None).ok();
     s.store_packages(&a, &[b"p"], None).fails(409, "too_many");
     assert_eq!(s.status(&a)["packages_left"], 100);
-    s.send(&b, &a, &vec![1; 64 * 1024]).ok();
-    s.send(&b, &a, &vec![1; 64 * 1024 + 1])
-        .fails(400, "too_large");
 }

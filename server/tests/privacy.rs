@@ -47,6 +47,7 @@ fn files_contain_no_number_pin_code_or_deleted_account() {
         ..Phone::new()
     };
     s.register(&new, &ticket, "recover", Some(PIN)).ok();
+    s.set_address(&new, true).ok();
     secrets.extend([s.last_code(N2), ticket]);
     s.app.clean_up().unwrap();
     assert!(count(&s, &phone.device).is_empty(), "replaced device");
@@ -67,6 +68,8 @@ fn files_contain_no_number_pin_code_or_deleted_account() {
     for deleted in [
         &new.device[..],
         &new.record,
+        &phone.envelope_key,
+        &new.envelope_key,
         b"a packet",
         b"package two",
         b"package last",
@@ -79,6 +82,27 @@ fn files_contain_no_number_pin_code_or_deleted_account() {
     s.clock.advance(14 * DAY);
     s.app.clean_up().unwrap();
     assert_eq!(count(&s, &phone.account), []);
+}
+
+/// Neither the sender nor the key that lets somebody deliver ends up in a file.
+#[test]
+fn sender_is_not_stored() {
+    let s = Server::start();
+    let (a, b) = (s.new_account(N1), s.new_account(N2));
+    let traces = || {
+        s.app.clean_up().unwrap();
+        [&b.account, &b.device].map(|id| count(&s, id))
+    };
+    let before = traces();
+    assert!(
+        before.iter().all(|found| !found.is_empty()),
+        "the search works"
+    );
+    s.send(&b, &a, b"with a login").ok();
+    s.deliver(&a, &a.delivery_key, b"without").ok();
+    assert_eq!(traces(), before);
+    assert_eq!(s.waiting(&a).len(), 2);
+    assert_eq!(count(&s, &a.delivery_key), []);
 }
 
 /// Whoever adds a column has to think about it here.
@@ -101,6 +125,8 @@ fn nothing_else_is_stored() {
             "accounts.failures_outside",
             "accounts.findable",
             "accounts.last_used_month",
+            "accounts.matched_month",
+            "accounts.matched_numbers",
             "accounts.number_hash",
             "accounts.pin_hash",
             "accounts.wait_started",
@@ -115,6 +141,11 @@ fn nothing_else_is_stored() {
     assert_eq!(
         columns("warteschlange.sqlite"),
         [
+            "addresses.delivery_hash",
+            "addresses.device",
+            "addresses.envelope_key",
+            "addresses.previous_hash",
+            "addresses.previous_until",
             "packages.device",
             "packages.expires",
             "packages.last_resort",

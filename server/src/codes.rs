@@ -11,6 +11,7 @@ use subtle::ConstantTimeEq;
 
 use crate::accounts::Session;
 use crate::error::{ApiError, Body};
+use crate::limits::Counters;
 use crate::secrets::NumberHash;
 use crate::{App, DAY, HOUR, hash, minutes, new_token, random};
 
@@ -35,6 +36,7 @@ pub(crate) struct Memory {
     /// Random numbers for logging in and when they expire.
     pub nonces: HashMap<[u8; 32], i64>,
     pub sessions: HashMap<[u8; 32], (Session, i64)>,
+    pub counters: Counters,
 }
 
 impl Memory {
@@ -47,6 +49,7 @@ impl Memory {
         self.tickets.retain(|_, t| t.expires > now);
         self.nonces.retain(|_, expires| *expires > now);
         self.sessions.retain(|_, (_, expires)| *expires > now);
+        self.counters.forget_expired(now);
     }
 }
 
@@ -94,7 +97,7 @@ impl App {
         let until = blocked_until(settings.codes_per_hour, HOUR)
             .max(blocked_until(settings.codes_per_day, DAY));
         if until > now {
-            return Err(ApiError::too_many_codes(until - now));
+            return Err(ApiError::retry_after(ErrorCode::TooManyCodes, until - now));
         }
         sent.push(now);
         let code = random_code();
