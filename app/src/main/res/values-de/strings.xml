@@ -66,6 +66,11 @@
         <item quantity="other">Die PIN stimmt nicht. Du hast noch %1$d Versuche.</item>
     </plurals>
     <string name="problem_pin_locked">Die PIN ist nach fünf falschen Versuchen gesperrt.</string>
+    <plurals name="problem_other_pin_wrong">
+        <item quantity="one">Die PIN des anderen Kontos stimmt nicht. Du hast noch %1$d Versuch.</item>
+        <item quantity="other">Die PIN des anderen Kontos stimmt nicht. Du hast noch %1$d Versuche.</item>
+    </plurals>
+    <string name="problem_other_pin_locked">Die PIN des anderen Kontos ist nach fünf falschen Versuchen gesperrt.</string>
     <string name="problem_name_empty">Gib einen Namen ein.</string>
     <string name="problem_name_long">Der Name ist zu lang. Erlaubt sind bis zu 40 Zeichen.</string>
     <string name="clock_wrong">Die Uhr deines Handys geht falsch</string>

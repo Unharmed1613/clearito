@@ -12,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +59,7 @@ fun ConfirmNumber(
     }
     BackHandler(onBack = back)
     val next = { if (form.code.length == 6) form.run { onCode(sentTo, form.code) } }
+    val field = remember { FocusRequester() }
     Page(
         stringResource(R.string.code_title),
         back,
@@ -76,11 +79,13 @@ fun ConfirmNumber(
             { form.code = digits(it, 6) },
             stringResource(R.string.code),
             KeyboardType.NumberPassword,
-            Modifier.semantics { contentType = ContentType.SmsOtpCode },
+            Modifier.focusRequester(field).semantics { contentType = ContentType.SmsOtpCode },
             onDone = next,
         )
         ProblemText(form.problem)
     }
+    // After the page has started with its title.
+    LaunchedEffect(Unit) { field.requestFocus() }
 }
 
 /** Counts down to a time measured since the phone was started. */

@@ -87,6 +87,8 @@ class Form(application: Application) : AndroidViewModel(application) {
             try {
                 requestCode(number)
                 sentTo = number
+                // It may have been about another number.
+                resendAt = 0
             } catch (e: ApiException) {
                 if (e.code == "too_many_codes") {
                     resendAt = SystemClock.elapsedRealtime() + (e.retryAfter ?: 60) * 1000

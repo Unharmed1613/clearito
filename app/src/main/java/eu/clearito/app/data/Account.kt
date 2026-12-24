@@ -204,15 +204,16 @@ class Account private constructor(private val context: Context) {
     }
 
     private fun send(own: Registration, mode: String, ticket: String, pin: String?) {
-        // Only an answer tells whether the account exists now.
-        mutableState.update { it.copy(account = core.accountState(), pendingUncertain = true) }
+        mutableState.update { it.copy(account = core.accountState()) }
         try {
             request("POST", "/accounts", registration(own, mode, ticket, pin))
         } catch (e: ApiException) {
-            mutableState.update { it.copy(pendingUncertain = false, confirmed = it.confirmed?.after(e)) }
+            mutableState.update { it.copy(confirmed = it.confirmed?.after(e)) }
             throw e
-        } catch (e: IOException) {
-            mutableState.update { it.copy(offline = true) }
+        } catch (e: Exception) {
+            // Only an answer tells whether the account exists now. Not earlier than here, because
+            // this leaves the screen and with it what was typed in.
+            mutableState.update { it.copy(pendingUncertain = true, offline = true) }
             throw e
         }
         remember(AccountState.ACTIVE)

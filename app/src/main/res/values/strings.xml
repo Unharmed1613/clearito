@@ -67,6 +67,11 @@
         <item quantity="other">The PIN is wrong. You have %1$d attempts left.</item>
     </plurals>
     <string name="problem_pin_locked">The PIN is locked after five wrong attempts.</string>
+    <plurals name="problem_other_pin_wrong">
+        <item quantity="one">The PIN of the other account is wrong. You have %1$d attempt left.</item>
+        <item quantity="other">The PIN of the other account is wrong. You have %1$d attempts left.</item>
+    </plurals>
+    <string name="problem_other_pin_locked">The PIN of the other account is locked after five wrong attempts.</string>
     <string name="problem_name_empty">Enter a name.</string>
     <string name="problem_name_long">The name is too long. It can have up to 40 characters.</string>
     <string name="clock_wrong">The clock of your phone is wrong</string>

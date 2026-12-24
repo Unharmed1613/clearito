@@ -108,7 +108,7 @@ fun ExistingAccount(form: Form, existing: Existing) {
                 Body(stringResource(R.string.existing_pin_text))
                 PinField(form.pin, { form.pin = it }, stringResource(R.string.pin))
             }
-            existing.pin == PinState.LOCKED -> Body(stringResource(R.string.problem_pin_locked))
+            existing.pin == PinState.LOCKED && form.problem == null -> Body(stringResource(R.string.problem_pin_locked))
         }
         if (needsPin && existing.waitUntil != null) {
             Body(stringResource(R.string.wait_running, context.formatTime(existing.waitUntil)))

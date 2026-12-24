@@ -3,6 +3,7 @@ package eu.clearito.app.ui
 import android.content.Context
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -33,9 +34,13 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -49,6 +54,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import eu.clearito.app.R
 import eu.clearito.app.data.digits
@@ -63,6 +69,9 @@ fun Page(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalClearColors.current
+    // TalkBack goes to the title of a new page. Otherwise it would silently stay on the button.
+    val start = remember { FocusRequester() }
+    LaunchedEffect(Unit) { start.requestFocus() }
     Column(Modifier.fillMaxSize()) {
         if (onBack != null) {
             IconButton(onBack, Modifier.padding(4.dp)) {
@@ -82,7 +91,7 @@ fun Page(
                 Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
                     Text(
                         title,
-                        Modifier.semantics { heading() },
+                        Modifier.focusRequester(start).focusable().semantics { heading() },
                         color = colors.heading,
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.SemiBold,
@@ -112,13 +121,13 @@ fun MainButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
             disabledContainerColor = colors.tint,
             disabledContentColor = colors.body,
         ),
-    ) { Text(text, style = MaterialTheme.typography.titleMedium) }
+    ) { Text(text, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium) }
 }
 
 @Composable
 fun SideButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     TextButton(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled) {
-        Text(text, style = MaterialTheme.typography.titleMedium)
+        Text(text, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
     }
 }
 
@@ -150,11 +159,16 @@ private fun problemText(problem: Problem): String = when (problem) {
             "ticket_invalid", "mode_mismatch" -> stringResource(R.string.problem_ticket)
             "number_in_use" -> stringResource(R.string.other_account)
             "pin_required", "existing_pin_required" -> stringResource(R.string.problem_pin_missing)
-            "pin_wrong", "existing_pin_wrong" ->
+            "pin_wrong" ->
                 if (left > 0) pluralStringResource(R.plurals.problem_pin_wrong, left, left)
                 else stringResource(R.string.problem_pin_locked)
+            // There are two PINs on this screen.
+            "existing_pin_wrong" ->
+                if (left > 0) pluralStringResource(R.plurals.problem_other_pin_wrong, left, left)
+                else stringResource(R.string.problem_other_pin_locked)
             "pin_format" -> stringResource(R.string.problem_pin_format)
-            "pin_locked", "existing_pin_locked" -> stringResource(R.string.problem_pin_locked)
+            "pin_locked" -> stringResource(R.string.problem_pin_locked)
+            "existing_pin_locked" -> stringResource(R.string.problem_other_pin_locked)
             else -> stringResource(R.string.problem_server)
         }
     }
@@ -225,10 +239,10 @@ fun Check(checked: Boolean, text: String, onChange: (Boolean) -> Unit) {
 @Composable
 fun Banner(text: String, button: String, onClick: () -> Unit) {
     val colors = LocalClearColors.current
-    Column(Modifier.fillMaxWidth().background(colors.tint).padding(16.dp, 12.dp, 16.dp, 4.dp)) {
+    Column(Modifier.fillMaxWidth().background(colors.tint).padding(24.dp, 12.dp, 12.dp, 4.dp)) {
         Text(
             text,
-            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            Modifier.padding(end = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
             colors.heading,
             style = MaterialTheme.typography.bodyLarge,
         )

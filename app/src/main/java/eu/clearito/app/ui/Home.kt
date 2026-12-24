@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -105,13 +106,14 @@ private fun takeoverText(wait: Long) =
 @Composable
 private fun Chats(form: Form, state: AppState) {
     val colors = LocalClearColors.current
-    Column(Modifier.fillMaxSize()) {
+    val title = stringResource(R.string.app_name)
+    Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 24.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                stringResource(R.string.app_name),
+                title,
                 Modifier.weight(1f).semantics { heading() },
                 colors.heading,
                 style = MaterialTheme.typography.headlineSmall,
