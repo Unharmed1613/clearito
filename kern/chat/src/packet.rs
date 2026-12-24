@@ -26,6 +26,8 @@ pub struct Packet {
 pub enum PacketError {
     UnknownVersion(u8),
     Malformed,
+    /// Does not fit into the largest envelope.
+    TooLarge,
 }
 
 impl fmt::Display for PacketError {
@@ -33,6 +35,7 @@ impl fmt::Display for PacketError {
         match self {
             PacketError::UnknownVersion(v) => write!(f, "unknown packet version {v}"),
             PacketError::Malformed => f.write_str("malformed packet"),
+            PacketError::TooLarge => f.write_str("packet is too large"),
         }
     }
 }

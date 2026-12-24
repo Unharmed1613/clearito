@@ -503,6 +503,7 @@ dependencies = [
  "clearito-wire",
  "rusqlite",
  "tempfile",
+ "zeroize",
 ]
 
 [[package]]
@@ -519,6 +520,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "tempfile",
+ "zeroize",
 ]
 
 [[package]]

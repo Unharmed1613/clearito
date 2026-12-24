@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use rusqlite::{Connection, Transaction};
 use tempfile::TempDir;
 
-use crate::{ChatId, Decrypted, DeviceRecord, MlsEngine, MlsError, Peer};
+use crate::{ChatId, Decrypted, DeviceRecord, EnvelopeKey, MlsEngine, MlsError, Peer};
 
 pub type Make<'a> = &'a dyn Fn() -> Box<dyn MlsEngine>;
 
@@ -434,6 +434,7 @@ pub fn database_errors_are_recognized(make: Make) {
         mls.delete_identity(tx)?;
         mls.create_identity(tx, &[2; 16], &[3; 16])
     });
+    a.fails_with_storage_error("envelope key", |mls, tx| mls.sign_envelope_key(tx, &[1; 9]));
     b.fails_with_storage_error("key package", |mls, tx| mls.key_packages(tx, 1, true));
     a.fails_with_storage_error("start", |mls, tx| mls.start_chat(tx, &CHAT, &b.record, &package));
     let welcome = a
@@ -565,6 +566,111 @@ pub fn identity_can_be_replaced(make: Make) {
     assert_ne!(old.device_key, new.device_key);
 }
 
+fn envelope_key(phone: &mut Phone, public: &[u8]) -> Vec<u8> {
+    phone.tx(|mls, tx| mls.sign_envelope_key(tx, public)).unwrap()
+}
+
+pub fn sealed_text_opens(make: Make) {
+    let mls = make();
+    let (private, public) = mls.envelope_keys().unwrap();
+    for text in [&b""[..], b"hello", &[7; 30_000]] {
+        let sealed = mls.seal(&public, b"info", text).unwrap();
+        assert_eq!(sealed.len(), 1120 + text.len() + 16);
+        assert_eq!(mls.open(&private, b"info", &sealed).unwrap(), text);
+        assert_ne!(mls.seal(&public, b"info", text).unwrap(), sealed);
+    }
+}
+
+pub fn other_key_or_info_fails(make: Make) {
+    let mls = make();
+    let (private, public) = mls.envelope_keys().unwrap();
+    let (other, _) = mls.envelope_keys().unwrap();
+    assert_ne!(*private, *other);
+    let sealed = mls.seal(&public, b"info", b"text").unwrap();
+    assert_eq!(mls.open(&other, b"info", &sealed), Err(MlsError::Undecryptable));
+    assert_eq!(mls.open(&private, b"infO", &sealed), Err(MlsError::Undecryptable));
+    for bad in [&public[1..], &[], &[0xff; 3]] {
+        assert!(
+            mls.seal(bad, b"info", b"text").is_err(),
+            "key of {} bytes",
+            bad.len()
+        );
+        assert!(
+            mls.open(bad, b"info", &sealed).is_err(),
+            "key of {} bytes",
+            bad.len()
+        );
+    }
+}
+
+pub fn damaged_envelope_fails(make: Make) {
+    let mls = make();
+    let (private, public) = mls.envelope_keys().unwrap();
+    let sealed = mls.seal(&public, b"info", &[1; 500]).unwrap();
+    for i in (0..sealed.len()).step_by(50) {
+        let mut bad = sealed.clone();
+        bad[i] ^= 0x55;
+        assert!(mls.open(&private, b"info", &bad).is_err(), "changed at {i}");
+        assert!(mls.open(&private, b"info", &sealed[..i]).is_err(), "cut to {i}");
+    }
+}
+
+pub fn envelope_key_of_other_account_is_rejected(make: Make) {
+    let (mut a, mut b) = (Phone::new(make, 1), Phone::new(make, 2));
+    let public = make().envelope_keys().unwrap().1;
+    let (from_a, from_b) = (envelope_key(&mut a, &public), envelope_key(&mut b, &public));
+    let mls = make();
+    assert_eq!(mls.verify_envelope_key(&from_a, &a.peer()), Ok(public));
+    assert!(matches!(
+        mls.verify_envelope_key(&from_b, &a.peer()),
+        Err(MlsError::Invalid(_))
+    ));
+
+    let real = EnvelopeKey::decode(&from_a).unwrap();
+    let mut forged = vec![vec![], from_a[..9].to_vec(), [&from_a[..], &[0]].concat()];
+    // B signs a key and claims to be A.
+    let mut lie = EnvelopeKey::decode(&from_b).unwrap();
+    (lie.account, lie.device) = (real.account, real.device);
+    forged.push(lie.encode());
+    let mut other_device = real.clone();
+    other_device.device = [9; 16];
+    forged.push(other_device.encode());
+    forged.extend((0..from_a.len()).step_by(50).map(|i| {
+        let mut bad = from_a.clone();
+        bad[i] ^= 0x55;
+        bad
+    }));
+    for (i, key) in forged.iter().enumerate() {
+        let result = mls.verify_envelope_key(key, &a.peer());
+        assert!(matches!(result, Err(MlsError::Invalid(_))), "{i}: {result:?}");
+    }
+}
+
+/// The account key signs both, but neither signature may be used for the other purpose.
+pub fn device_record_is_no_envelope_key(make: Make) {
+    let mut a = Phone::new(make, 1);
+    let mls = make();
+    let record = DeviceRecord::decode(&a.record).unwrap();
+    assert_eq!(mls.verify_record(&a.record), Ok(record.peer()));
+    let as_envelope_key = EnvelopeKey {
+        scheme: record.scheme,
+        account: record.account,
+        device: record.device,
+        public: record.device_key.clone(),
+        signature: record.signature.clone(),
+    };
+    assert!(
+        mls.verify_envelope_key(&as_envelope_key.encode(), &a.peer())
+            .is_err()
+    );
+    let signed = envelope_key(&mut a, &record.device_key);
+    let as_record = DeviceRecord {
+        signature: EnvelopeKey::decode(&signed).unwrap().signature,
+        ..record
+    };
+    assert!(mls.verify_record(&as_record.encode()).is_err());
+}
+
 /// Declares one `#[test]` per contract test, so they run in parallel and fail separately.
 #[macro_export]
 macro_rules! contract_tests {
@@ -578,7 +684,9 @@ macro_rules! contract_tests {
             existing_chat_is_not_replaced state_survives_reopen delete_removes_keys
             long_messages_and_padding database_errors_are_recognized
             peer_is_reported swapped_account_key_is_rejected record_of_other_device_is_rejected
-            damaged_record_changes_nothing own_account_is_rejected identity_can_be_replaced);
+            damaged_record_changes_nothing own_account_is_rejected identity_can_be_replaced
+            sealed_text_opens other_key_or_info_fails damaged_envelope_fails
+            envelope_key_of_other_account_is_rejected device_record_is_no_envelope_key);
     };
     (@each $make:expr; $($name:ident)*) => {
         $(#[test] fn $name() { $crate::contract::$name(&|| Box::new($make)); })*

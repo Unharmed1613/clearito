@@ -14,3 +14,4 @@ contract = ["dep:tempfile", "rusqlite/hooks"]
 clearito-wire.workspace = true
 rusqlite.workspace = true
 tempfile = { workspace = true, optional = true }
+zeroize.workspace = true

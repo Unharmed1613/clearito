@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use clearito_chat::{Packet, db};
+use clearito_chat::{ChatError, Packet, db, envelope};
 use clearito_mls_api::{ChatId, MlsEngine, MlsError};
 use rusqlite::{Connection, Transaction};
 
@@ -51,6 +51,10 @@ impl<'a> Device<'a> {
         times.push(start.elapsed());
         Ok(out)
     }
+}
+
+fn other(e: ChatError) -> MlsError {
+    MlsError::Invalid(e.to_string())
 }
 
 /// Runs every step `runs` times and returns a Markdown table.
@@ -107,6 +111,23 @@ pub fn measure(mls: &dyn MlsEngine, dir: &Path, runs: usize) -> Result<String, M
         to.timed(&mut apply, |mls, tx| mls.apply_renewal(tx, &chat, &commit))?;
     }
 
+    let (private, public) = mls.envelope_keys()?;
+    let envelope_key = a.run(|mls, tx| mls.sign_envelope_key(tx, &public))?;
+    let to = [2; 16];
+    let wrap = |packet: &[u8]| envelope::wrap(mls, &to, &public, packet).map_err(other);
+    let (mut wrapping, mut unwrapping) = (Vec::with_capacity(runs), Vec::with_capacity(runs));
+    for _ in 0..runs {
+        let start = Instant::now();
+        let sealed = wrap(&[1; 28_000])?;
+        wrapping.push(start.elapsed());
+        let start = Instant::now();
+        envelope::unwrap(mls, &to, std::slice::from_ref(&private), &sealed).map_err(other)?;
+        unwrapping.push(start.elapsed());
+    }
+
+    // A name, a delivery key and the signed envelope key.
+    let card = a.run(|mls, tx| mls.encrypt(tx, &chat, &[b'x'; 250]))?.len() + envelope_key.len();
+    let card = vec![b'x'; card];
     let packet = |welcome: Option<&Vec<u8>>, renewal: Option<&Vec<u8>>, message: &Vec<u8>| {
         let message = Some(message.clone());
         Packet {
@@ -118,8 +139,9 @@ pub fn measure(mls: &dyn MlsEngine, dir: &Path, runs: usize) -> Result<String, M
             message,
         }
         .encode()
-        .len()
     };
+    // The welcome never travels with text any more, but always with a request.
+    let request = packet(Some(&welcome), None, &card);
     let mut out = format!("## {}\n\n| Size | Bytes |\n| --- | ---: |\n", mls.name());
     for (name, size) in [
         ("key package", package_size),
@@ -130,30 +152,30 @@ pub fn measure(mls: &dyn MlsEngine, dir: &Path, runs: usize) -> Result<String, M
         ("message, 20 characters", short.len()),
         ("message, 4000 characters", long.len()),
         ("message, 4000 emoji", longest.len()),
-        ("packet: message 20", packet(None, None, &short)),
+        ("packet: message 20", packet(None, None, &short).len()),
         (
             "packet: message 20 + renewal",
-            packet(None, Some(&commit), &short),
+            packet(None, Some(&commit), &short).len(),
         ),
-        (
-            "packet: message 20 + welcome",
-            packet(Some(&welcome), None, &short),
-        ),
+        ("packet: contact request", request.len()),
         (
             "packet: message 4000 + renewal",
-            packet(None, Some(&commit), &long),
-        ),
-        (
-            "packet: message 4000 + welcome",
-            packet(Some(&welcome), None, &long),
+            packet(None, Some(&commit), &long).len(),
         ),
         (
             "packet: message 4000 emoji + renewal",
-            packet(None, Some(&commit), &longest),
+            packet(None, Some(&commit), &longest).len(),
         ),
+        ("envelope key, signed", envelope_key.len()),
+        ("envelope: message 20", wrap(&packet(None, None, &short))?.len()),
         (
-            "packet: message 4000 emoji + welcome",
-            packet(Some(&welcome), None, &longest),
+            "envelope: message 20 + renewal",
+            wrap(&packet(None, Some(&commit), &short))?.len(),
+        ),
+        ("envelope: contact request", wrap(&request)?.len()),
+        (
+            "envelope: message 4000 emoji + renewal",
+            wrap(&packet(None, Some(&commit), &longest))?.len(),
         ),
     ] {
         out += &format!("| {name} | {size} |\n");
@@ -167,6 +189,8 @@ pub fn measure(mls: &dyn MlsEngine, dir: &Path, runs: usize) -> Result<String, M
         ("receive", receive),
         ("renew", renew),
         ("apply renewal", apply),
+        ("close envelope", wrapping),
+        ("open envelope", unwrapping),
     ] {
         times.sort();
         let at =

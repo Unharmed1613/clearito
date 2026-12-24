@@ -32,9 +32,7 @@ impl DeviceRecord {
     }
 
     fn fields(&self) -> Vec<u8> {
-        let mut out = self.scheme.to_be_bytes().to_vec();
-        out.extend(self.account);
-        out.extend(self.device);
+        let mut out = head(self.scheme, &self.account, &self.device);
         put(&mut out, &self.account_key);
         put(&mut out, &self.device_key);
         out
@@ -48,7 +46,16 @@ impl DeviceRecord {
 
     /// Reads the fields. The signature still has to be checked.
     pub fn decode(bytes: &[u8]) -> Result<Self, MlsError> {
-        parse(bytes).ok_or_else(|| MlsError::Invalid("malformed device record".into()))
+        let (scheme, account, device, [account_key, device_key, signature]) =
+            parse(bytes).ok_or_else(|| MlsError::Invalid("malformed device record".into()))?;
+        Ok(DeviceRecord {
+            scheme,
+            account,
+            device,
+            account_key,
+            device_key,
+            signature,
+        })
     }
 
     pub fn peer(&self) -> Peer {
@@ -60,6 +67,52 @@ impl DeviceRecord {
     }
 }
 
+/// The account key vouches for the key that envelopes for a device are encrypted with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvelopeKey {
+    pub scheme: u16,
+    pub account: AccountId,
+    pub device: DeviceId,
+    pub public: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
+impl EnvelopeKey {
+    /// The signature covers exactly these bytes.
+    pub fn signed_part(&self) -> Vec<u8> {
+        [b"clearito envelope v1\0", &self.fields()[..]].concat()
+    }
+
+    fn fields(&self) -> Vec<u8> {
+        let mut out = head(self.scheme, &self.account, &self.device);
+        put(&mut out, &self.public);
+        out
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = self.fields();
+        put(&mut out, &self.signature);
+        out
+    }
+
+    /// Reads the fields. The signature still has to be checked.
+    pub fn decode(bytes: &[u8]) -> Result<Self, MlsError> {
+        let (scheme, account, device, [public, signature]) =
+            parse(bytes).ok_or_else(|| MlsError::Invalid("malformed envelope key".into()))?;
+        Ok(EnvelopeKey {
+            scheme,
+            account,
+            device,
+            public,
+            signature,
+        })
+    }
+}
+
+fn head(scheme: u16, account: &AccountId, device: &DeviceId) -> Vec<u8> {
+    [&scheme.to_be_bytes()[..], account, device].concat()
+}
+
 /// Appends a 2-byte big-endian length and the bytes. Keys and signatures take a few kilobytes.
 fn put(out: &mut Vec<u8>, part: &[u8]) {
     let len = u16::try_from(part.len()).expect("keys and signatures are far below 64 KB");
@@ -67,25 +120,20 @@ fn put(out: &mut Vec<u8>, part: &[u8]) {
     out.extend(part);
 }
 
-fn parse(bytes: &[u8]) -> Option<DeviceRecord> {
+/// Scheme, account, device and `N` parts with a length.
+fn parse<const N: usize>(bytes: &[u8]) -> Option<(u16, AccountId, DeviceId, [Vec<u8>; N])> {
     let (scheme, rest) = bytes.split_first_chunk()?;
     let (account, rest) = rest.split_first_chunk()?;
     let (device, mut rest) = rest.split_first_chunk()?;
-    let mut part = || {
+    let mut parts = std::array::from_fn(|_| Vec::new());
+    for part in &mut parts {
         let (len, tail) = rest.split_first_chunk()?;
-        let (part, tail) = tail.split_at_checked(usize::from(u16::from_be_bytes(*len)))?;
+        let (bytes, tail) = tail.split_at_checked(usize::from(u16::from_be_bytes(*len)))?;
+        *part = bytes.to_vec();
         rest = tail;
-        Some(part.to_vec())
-    };
-    let (account_key, device_key, signature) = (part()?, part()?, part()?);
-    rest.is_empty().then_some(DeviceRecord {
-        scheme: u16::from_be_bytes(*scheme),
-        account: *account,
-        device: *device,
-        account_key,
-        device_key,
-        signature,
-    })
+    }
+    rest.is_empty()
+        .then_some((u16::from_be_bytes(*scheme), *account, *device, parts))
 }
 
 #[cfg(test)]

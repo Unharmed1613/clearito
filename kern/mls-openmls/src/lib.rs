@@ -3,7 +3,8 @@
 use std::fmt::Display;
 
 use clearito_mls_api::{
-    AccountId, ChatId, ContentType, Decrypted, DeviceId, DeviceRecord, Header, MlsEngine, MlsError, Peer,
+    AccountId, ChatId, ContentType, Decrypted, DeviceId, DeviceRecord, EnvelopeKey, Header, KeyPair,
+    MlsEngine, MlsError, Peer,
 };
 use openmls::prelude::tls_codec::{DeserializeBytes, Serialize as _};
 use openmls::prelude::*;
@@ -12,8 +13,11 @@ use openmls_libcrux_crypto::CryptoProvider;
 use openmls_sqlite_storage::{Codec, SqliteStorageProvider};
 use openmls_traits::OpenMlsProvider;
 use openmls_traits::crypto::OpenMlsCrypto;
+use openmls_traits::random::OpenMlsRand;
 use openmls_traits::signatures::Signer as _;
+use openmls_traits::types::HpkeCiphertext;
 use rusqlite::{Connection, OptionalExtension, Transaction};
+use zeroize::Zeroizing;
 
 /// MLS pads the plaintext to a multiple of this, so that the length says less about the text.
 const PADDING: usize = 256;
@@ -21,6 +25,8 @@ const PADDING: usize = 256;
 /// server keeps for a device.
 const OUT_OF_ORDER: u32 = 32;
 const MAX_SKIPPED: u32 = 5000;
+/// What X-Wing, the key exchange of both cipher suites, puts in front of the encrypted text.
+const KEM_OUTPUT: usize = 1120;
 
 pub struct OpenMlsEngine {
     suite: Ciphersuite,
@@ -53,17 +59,18 @@ impl OpenMlsEngine {
     fn identity(&self, tx: &Transaction) -> Result<(SignatureKeyPair, CredentialWithKey), MlsError> {
         let own = self.own_record(tx)?;
         let public = own.device_key.clone();
-        let keys = SignatureKeyPair::read(
-            &self.provider(tx).storage,
-            &public,
-            self.suite.signature_algorithm(),
-        )
-        .ok_or_else(|| MlsError::Storage("signature key is missing".into()))?;
+        let keys = self.signature_keys(tx, &public)?;
         let credential = CredentialWithKey {
             credential: BasicCredential::new(identity(&own)).into(),
             signature_key: public.into(),
         };
         Ok((keys, credential))
+    }
+
+    fn signature_keys(&self, tx: &Transaction, public: &[u8]) -> Result<SignatureKeyPair, MlsError> {
+        let scheme = self.suite.signature_algorithm();
+        SignatureKeyPair::read(&self.provider(tx).storage, public, scheme)
+            .ok_or_else(|| MlsError::Storage("signature key is missing".into()))
     }
 
     fn own_record(&self, tx: &Transaction) -> Result<DeviceRecord, MlsError> {
@@ -77,21 +84,33 @@ impl OpenMlsEngine {
         MlsGroup::load(&self.provider(tx).storage, &GroupId::from_slice(chat))?.ok_or(MlsError::UnknownChat)
     }
 
-    /// Checks everything about a record from the other side that does not need the MLS group.
-    fn verified_record(&self, tx: &Transaction, record: &[u8]) -> Result<DeviceRecord, MlsError> {
-        let record = DeviceRecord::decode(record)?;
-        let scheme = self.suite.signature_algorithm();
-        if record.scheme != scheme as u16 {
+    /// Checks a signature of an account key.
+    fn verify(
+        &self,
+        scheme: u16,
+        signed: &[u8],
+        account_key: &[u8],
+        signature: &[u8],
+    ) -> Result<(), MlsError> {
+        let own = self.suite.signature_algorithm();
+        if scheme != own as u16 {
             return Err(MlsError::Invalid("other signature scheme".into()));
         }
         self.crypto
-            .verify_signature(
-                scheme,
-                &record.signed_part(),
-                &record.account_key,
-                &record.signature,
-            )
-            .map_err(|_| MlsError::Invalid("the account key does not vouch for the device".into()))?;
+            .verify_signature(own, signed, account_key, signature)
+            .map_err(|_| MlsError::Invalid("the account key does not vouch for this".into()))
+    }
+
+    fn signed_record(&self, record: &[u8]) -> Result<DeviceRecord, MlsError> {
+        let record = DeviceRecord::decode(record)?;
+        let signed = record.signed_part();
+        self.verify(record.scheme, &signed, &record.account_key, &record.signature)?;
+        Ok(record)
+    }
+
+    /// Checks everything about a record from the other side that does not need the MLS group.
+    fn verified_record(&self, tx: &Transaction, record: &[u8]) -> Result<DeviceRecord, MlsError> {
+        let record = self.signed_record(record)?;
         if record.account == self.own_record(tx)?.account {
             return Err(MlsError::Invalid("chat with the own account".into()));
         }
@@ -478,6 +497,69 @@ impl MlsEngine for OpenMlsEngine {
     fn delete_chat(&self, tx: &Transaction, chat: &ChatId) -> Result<(), MlsError> {
         self.load(tx, chat)?.delete(&self.provider(tx).storage)?;
         Ok(())
+    }
+
+    fn envelope_keys(&self) -> Result<KeyPair, MlsError> {
+        let seed = Zeroizing::new(self.crypto.random_vec(32).map_err(invalid)?);
+        let keys = self
+            .crypto
+            .derive_hpke_keypair(self.suite.hpke_config(), &seed)
+            .map_err(invalid)?;
+        Ok((Zeroizing::new(keys.private.to_vec()), keys.public))
+    }
+
+    fn sign_envelope_key(&self, tx: &Transaction, public: &[u8]) -> Result<Vec<u8>, MlsError> {
+        let own = self.own_record(tx)?;
+        let mut key = EnvelopeKey {
+            scheme: own.scheme,
+            account: own.account,
+            device: own.device,
+            public: public.to_vec(),
+            signature: Vec::new(),
+        };
+        key.signature = self
+            .signature_keys(tx, &own.account_key)?
+            .signer(&self.crypto)
+            .sign(&key.signed_part())
+            .map_err(|_| MlsError::Invalid("signing failed".into()))?;
+        Ok(key.encode())
+    }
+
+    fn verify_envelope_key(&self, key: &[u8], peer: &Peer) -> Result<Vec<u8>, MlsError> {
+        let key = EnvelopeKey::decode(key)?;
+        if (key.account, key.device) != (peer.account, peer.device) {
+            return Err(MlsError::Invalid("envelope key of another device".into()));
+        }
+        self.verify(key.scheme, &key.signed_part(), &peer.account_key, &key.signature)?;
+        Ok(key.public)
+    }
+
+    fn verify_record(&self, record: &[u8]) -> Result<Peer, MlsError> {
+        Ok(self.signed_record(record)?.peer())
+    }
+
+    fn seal(&self, public: &[u8], info: &[u8], text: &[u8]) -> Result<Vec<u8>, MlsError> {
+        let sealed = self
+            .crypto
+            .hpke_seal(self.suite.hpke_config(), public, info, &[], text)
+            .map_err(invalid)?;
+        if sealed.kem_output.as_slice().len() != KEM_OUTPUT {
+            return Err(MlsError::Invalid("unexpected size of the HPKE output".into()));
+        }
+        Ok([sealed.kem_output.as_slice(), sealed.ciphertext.as_slice()].concat())
+    }
+
+    fn open(&self, private: &[u8], info: &[u8], sealed: &[u8]) -> Result<Vec<u8>, MlsError> {
+        let (kem_output, ciphertext) = sealed
+            .split_at_checked(KEM_OUTPUT)
+            .ok_or(MlsError::Undecryptable)?;
+        let sealed = HpkeCiphertext {
+            kem_output: kem_output.to_vec().into(),
+            ciphertext: ciphertext.to_vec().into(),
+        };
+        self.crypto
+            .hpke_open(self.suite.hpke_config(), &sealed, private, info, &[])
+            .map_err(|_| MlsError::Undecryptable)
     }
 }
 

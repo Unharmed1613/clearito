@@ -18,3 +18,6 @@ pub use reserved::is_reserved;
 /// Random and without any relation to the phone number.
 pub type AccountId = [u8; 16];
 pub type DeviceId = [u8; 16];
+
+/// The only sizes an envelope can have, in bytes.
+pub const ENVELOPE_SIZES: [usize; 4] = [4096, 8192, 16384, 32768];

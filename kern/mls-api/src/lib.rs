@@ -7,6 +7,7 @@
 use std::fmt;
 
 use rusqlite::{Connection, Transaction};
+use zeroize::Zeroizing;
 
 #[cfg(feature = "contract")]
 pub mod contract;
@@ -15,7 +16,10 @@ mod record;
 
 pub use clearito_wire::{AccountId, DeviceId};
 pub use header::{ContentType, Header};
-pub use record::{DeviceRecord, Peer};
+pub use record::{DeviceRecord, EnvelopeKey, Peer};
+
+/// A private key, wiped from memory after use, and its public key.
+pub type KeyPair = (Zeroizing<Vec<u8>>, Vec<u8>);
 
 /// Doubles as the MLS group id.
 pub type ChatId = [u8; 16];
@@ -96,4 +100,16 @@ pub trait MlsEngine: Send + Sync {
     fn forget_previous_round(&self, tx: &Transaction, chat: &ChatId) -> Result<(), MlsError>;
     fn round(&self, tx: &Transaction, chat: &ChatId) -> Result<u64, MlsError>;
     fn delete_chat(&self, tx: &Transaction, chat: &ChatId) -> Result<(), MlsError>;
+
+    /// New keys for envelopes. The caller stores them.
+    fn envelope_keys(&self) -> Result<KeyPair, MlsError>;
+    /// Returns the encoded [`EnvelopeKey`] of this device, signed with the account key.
+    fn sign_envelope_key(&self, tx: &Transaction, public: &[u8]) -> Result<Vec<u8>, MlsError>;
+    /// Returns the public key if the account key of `peer` vouches for it and it belongs to this device.
+    fn verify_envelope_key(&self, key: &[u8], peer: &Peer) -> Result<Vec<u8>, MlsError>;
+    /// Checks a [`DeviceRecord`] on its own, without a key package or a welcome.
+    fn verify_record(&self, record: &[u8]) -> Result<Peer, MlsError>;
+    /// Encrypts with HPKE (RFC 9180, base mode). Proves nothing about the sender.
+    fn seal(&self, public: &[u8], info: &[u8], text: &[u8]) -> Result<Vec<u8>, MlsError>;
+    fn open(&self, private: &[u8], info: &[u8], sealed: &[u8]) -> Result<Vec<u8>, MlsError>;
 }

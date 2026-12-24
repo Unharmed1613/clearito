@@ -16,6 +16,7 @@ openmls_sqlite_storage = { version = "0.4.0", features = ["draft-ietf-mls-pq-cip
 openmls_traits = "0.7.0"
 rusqlite.workspace = true
 serde = "1"
+zeroize.workspace = true
 
 [dev-dependencies]
 clearito-mls-api = { workspace = true, features = ["contract"] }
