@@ -65,7 +65,7 @@ impl Reply {
 }
 
 pub struct Server {
-    url: String,
+    pub url: String,
     agent: ureq::Agent,
     pub app: App,
     pub clock: Clock,

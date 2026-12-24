@@ -8,7 +8,9 @@ mod clock;
 mod codes;
 mod db;
 mod error;
+mod invite_page;
 mod limits;
+mod matching;
 mod packages;
 mod pin;
 mod secrets;
@@ -40,6 +42,7 @@ const HOUR: i64 = 3_600;
 const MINUTE: i64 = 60;
 const MAX_BODY: usize = 64 * 1024;
 const MAX_PACKAGES_BODY: usize = 1024 * 1024;
+const MAX_NUMBERS_BODY: usize = 256 * 1024;
 
 #[derive(Debug)]
 pub enum StartError {
@@ -207,6 +210,7 @@ impl App {
             .route("/packages/{account}/take", post(packages::take))
             .route("/address", put(address::set))
             .route("/address/{account}", get(address::get))
+            .route("/contacts/match", post(matching::find))
             .route("/queue", get(packages::waiting))
             // Path parameters need the same name: a device to post to, a packet to delete.
             .route("/queue/{id}", post(packages::deliver))
@@ -216,6 +220,7 @@ impl App {
         let not_found = || async { ApiError::from(ErrorCode::NotFound) };
         Router::new()
             .nest("/v1", v1)
+            .route("/i", get(invite_page::show))
             .fallback(not_found)
             .method_not_allowed_fallback(not_found)
             .layer(from_fn(error::read_first))

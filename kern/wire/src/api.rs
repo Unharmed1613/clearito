@@ -236,6 +236,25 @@ pub struct Address {
     pub envelope_key: Vec<u8>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MatchNumbers {
+    /// As they are written in the address book.
+    pub numbers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Matches {
+    pub matches: Vec<Match>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Match {
+    /// Exactly as it was sent.
+    pub number: String,
+    #[serde(with = "id")]
+    pub account: AccountId,
+}
+
 /// One entry of the queue, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Queued {

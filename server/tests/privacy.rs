@@ -3,8 +3,10 @@
 mod common;
 
 use common::{DAY, N1, N2, N3, PIN, Phone, Server, hex};
+use hmac::{Hmac, KeyInit, Mac};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use sha2::Sha256;
 
 fn count(server: &Server, needle: &[u8]) -> Vec<(String, usize)> {
     let mut found = Vec::new();
@@ -103,6 +105,43 @@ fn sender_is_not_stored() {
     assert_eq!(traces(), before);
     assert_eq!(s.waiting(&a).len(), 2);
     assert_eq!(count(&s, &a.delivery_key), []);
+}
+
+/// Neither the numbers somebody looked for nor their checksums, which would be just as telling.
+#[test]
+fn searched_numbers_are_not_stored() {
+    let s = Server::start();
+    let (a, b) = (s.new_account(N1), s.new_account(N2));
+    let findable = json!({ "findable": true });
+    s.call("PUT", "/account/findable", &s.token(&b), findable)
+        .ok();
+    let secrets = std::fs::read_to_string(s.dir.path().join("secrets")).unwrap();
+    let key = secrets.lines().find_map(|l| l.strip_prefix("number_key="));
+    let key: Vec<u8> = (0..32)
+        .map(|i| u8::from_str_radix(&key.unwrap()[2 * i..2 * i + 2], 16).unwrap())
+        .collect();
+    let checksum = |number: &str| {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&key).unwrap();
+        mac.update(number.replace(' ', "").as_bytes());
+        mac.finalize().into_bytes()
+    };
+    let known = |number: &str| {
+        s.app.clean_up().unwrap();
+        count(&s, &checksum(number))
+    };
+    let before = known(N2);
+    assert!(!before.is_empty(), "the search works");
+
+    let numbers = json!({ "numbers": [N2, N3, "0171 3920003"] });
+    let found = s
+        .call("POST", "/contacts/match", &s.token(&a), numbers)
+        .ok();
+    assert_eq!(found["matches"][0]["account"], hex(&b.account));
+    assert_eq!(known(N2), before);
+    assert_eq!(known(N3), []);
+    for number in ["1713920002", "1713920003", "171 3920003"] {
+        assert_eq!(count(&s, number.as_bytes()), []);
+    }
 }
 
 /// Whoever adds a column has to think about it here.

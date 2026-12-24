@@ -13,6 +13,11 @@ pub fn month_of(unix: i64) -> u32 {
     u32::try_from(month).unwrap_or(0)
 }
 
+/// First second of the month after `month`.
+pub fn month_end(month: u32) -> i64 {
+    first_day(i64::from(month) + 1) * SECONDS_PER_DAY
+}
+
 /// First second at which an account last opened in `month` is deleted: after three full months.
 pub fn deletion_time(month: u32) -> i64 {
     first_day(i64::from(month) + 4) * SECONDS_PER_DAY
@@ -44,6 +49,7 @@ mod tests {
             assert_eq!(deletion_time(month_of(opened)), MAY_1);
         }
         assert_eq!(month_of(JAN_1 - 1), 2026 * 12 + 11);
+        assert_eq!(month_end(2027 * 12), FEB_1);
         assert_eq!(month_of(FEB_1), 2027 * 12 + 1);
         // November 2026 -> 2027-03-01
         assert_eq!(deletion_time(2026 * 12 + 10), FEB_1 + 28 * 86_400);
