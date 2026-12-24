@@ -66,8 +66,8 @@ impl From<DbError> for StartError {
 pub struct SmsError;
 
 pub trait SmsSender: Send + Sync {
-    /// Must not write the number or the code anywhere.
-    fn send(&self, number: &str, code: &str) -> Result<(), SmsError>;
+    /// Must not write the number or the text anywhere.
+    fn send(&self, number: &str, text: &str) -> Result<(), SmsError>;
 }
 
 /// All limits and periods. The legal ones may still change.

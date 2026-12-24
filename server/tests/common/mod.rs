@@ -20,13 +20,13 @@ pub const DAY: i64 = 86_400;
 /// 2027-01-10 12:00 UTC
 pub const START: i64 = 1_799_582_400;
 
-/// Keeps the codes instead of sending them.
+/// Keeps the messages instead of sending them.
 #[derive(Default)]
 pub struct Sms(pub Mutex<HashMap<String, String>>);
 
 impl SmsSender for Sms {
-    fn send(&self, number: &str, code: &str) -> Result<(), SmsError> {
-        self.0.lock().unwrap().insert(number.into(), code.into());
+    fn send(&self, number: &str, text: &str) -> Result<(), SmsError> {
+        self.0.lock().unwrap().insert(number.into(), text.into());
         Ok(())
     }
 }
@@ -156,7 +156,9 @@ impl Server {
 
     pub fn last_code(&self, number: &str) -> String {
         let number = number.replace(' ', "");
-        self.sms.0.lock().unwrap()[&number].clone()
+        let text = self.sms.0.lock().unwrap()[&number].clone();
+        let code = text.strip_prefix("clearito: ").unwrap();
+        code[..6].into()
     }
 
     pub fn check(&self, number: &str, code: &str) -> Reply {

@@ -108,6 +108,11 @@ impl App {
     }
 }
 
+/// The warning in German comes first, because only German numbers are supported.
+pub(crate) fn sms_text(code: &str) -> String {
+    format!("clearito: {code}. Gib den Code niemandem weiter. Never share this code.")
+}
+
 /// Six digits, all equally likely.
 fn random_code() -> String {
     const CODES: u32 = 1_000_000;
@@ -127,7 +132,7 @@ pub(crate) async fn request(
     let (number, hash) = app.number(&body.number)?;
     let code = app.new_code(hash)?;
     let sms = app.0.sms.clone();
-    tokio::task::spawn_blocking(move || sms.send(&number, &code))
+    tokio::task::spawn_blocking(move || sms.send(&number, &sms_text(&code)))
         .await
         .map_err(|_| ApiError::internal("sending an SMS panicked"))?
         .map_err(|_| ApiError::internal("the SMS service failed"))?;
@@ -165,6 +170,22 @@ pub(crate) async fn check(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sms_fits_one_message() {
+        let text = super::sms_text("123456");
+        assert!(
+            text.contains("123456") && text.contains("niemandem"),
+            "{text}"
+        );
+        assert!(text.len() <= 160, "{}", text.len());
+        // All of these belong to the GSM alphabet, anything else would shorten the message to 70.
+        assert!(
+            text.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b" :.".contains(&b)),
+            "{text}"
+        );
+    }
+
     #[test]
     fn codes_have_six_digits_and_differ() {
         let codes: std::collections::HashSet<_> = (0..100).map(|_| super::random_code()).collect();

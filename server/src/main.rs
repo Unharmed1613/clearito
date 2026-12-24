@@ -58,8 +58,8 @@ fn sms_service() -> Result<Arc<dyn SmsSender>, Box<dyn Error>> {
 fn sms_service() -> Result<Arc<dyn SmsSender>, Box<dyn Error>> {
     struct Console;
     impl SmsSender for Console {
-        fn send(&self, number: &str, code: &str) -> Result<(), clearito_server::SmsError> {
-            println!("SMS to {number}: {code}");
+        fn send(&self, number: &str, text: &str) -> Result<(), clearito_server::SmsError> {
+            println!("SMS to {number}: {text}");
             Ok(())
         }
     }
