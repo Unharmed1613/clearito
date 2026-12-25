@@ -81,6 +81,7 @@ fn first_packets_lost(make: Make) {
     assert!(Packet::decode(&first).unwrap().welcome.is_some());
     // Only the answer is needed to get rid of it.
     b.receive(&first).unwrap();
+    b.work(&mut net, common::NOW);
     b.chat.accept(&a.account(), common::NOW).unwrap();
     let answer = b.next_packet().unwrap();
     a.receive(&answer).unwrap();
@@ -234,7 +235,9 @@ fn chat_with_unknown_id_is_refused(make: Make) {
         ..p.clone()
     };
     assert!(b.receive(&other_id.encode()).is_err());
-    assert_eq!(b.receive(&p.encode()).unwrap(), [Event::ContactsChanged]);
+    assert_eq!(b.receive(&p.encode()).unwrap(), []);
+    b.work(&mut net, common::NOW);
+    assert!(b.contact(&a.account(), common::NOW).is_some());
 }
 
 /// Small deterministic generator (splitmix64), so that a failing seed can be repeated.

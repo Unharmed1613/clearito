@@ -76,9 +76,12 @@ fn crash_while_joining(make: Make) {
         let file = b.dir.path().join("packet");
         std::fs::write(&file, b.envelope(&packet)).unwrap();
         crash(&mut b, make, point, &["receive".as_ref(), &file]);
-        assert_eq!(b.contact(&a.account(), NOW).is_some(), point == "after_commit");
+        let sql = "SELECT count(*) FROM held_requests";
+        let held: i64 = b.db().query_row(sql, [], |r| r.get(0)).unwrap();
+        assert_eq!(held == 1, point == "after_commit");
 
         receive_again(&mut b, &packet, point);
+        b.work(&mut net, NOW);
         assert_eq!(b.state(&a.account()), ContactState::Incoming, "{point}");
         b.chat.accept(&a.account(), NOW).unwrap();
         let back = b.next_packet().unwrap();

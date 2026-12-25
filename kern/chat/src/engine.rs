@@ -13,7 +13,7 @@ use crate::content::{Content, MessageId};
 use crate::db::{self, DbError};
 use crate::packet::{self, Packet, PacketError};
 use crate::tasks::{self, Kind};
-use crate::{account, address, envelope, invitations};
+use crate::{account, address, envelope, held, invitations};
 
 #[derive(Debug)]
 pub enum ChatError {
@@ -252,6 +252,7 @@ impl ChatEngine {
             tasks::SCHEMA,
             address::SCHEMA,
             invitations::SCHEMA,
+            held::SCHEMA,
         ] {
             db.execute_batch(schema)?;
         }

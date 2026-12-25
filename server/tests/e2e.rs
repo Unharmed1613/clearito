@@ -422,13 +422,25 @@ fn server_swaps_everything() {
     a.swap = swap(&b);
     a.core.request(&b.account(), None, now).unwrap();
     a.work(&s);
+    let token: String = a.log_in(&s).ok()["token"].as_str().unwrap().into();
     let fake = a.swap.as_mut().unwrap();
     assert_eq!(fake.caught.len(), 1);
     let own = a.core.registration().unwrap();
-    assert_eq!(
-        fake.core.receive(&fake.caught.remove(0), now).unwrap(),
-        [Event::ContactsChanged]
+    assert_eq!(fake.core.receive(&fake.caught.remove(0), now).unwrap(), []);
+    // It works for the server, so it knows that the key is right.
+    let task = fake.core.next_task(now).unwrap();
+    assert!(matches!(task, Some(Task::FetchAddress { account }) if account == own.account));
+    let found = s.call(
+        "GET",
+        &format!("/address/{}", hex(&own.account)),
+        &token,
+        Value::Null,
     );
+    let found = failure(found).unwrap();
+    let (record, key) = (unb64(&found["record"]), unb64(&found["envelope_key"]));
+    fake.core
+        .address_fetched(&own.account, &record, &key, now)
+        .unwrap();
     fake.core.accept(&own.account, now).unwrap();
     let Some(Task::Deliver { envelope, .. }) = fake.core.next_task(now).unwrap() else {
         panic!("the answer")

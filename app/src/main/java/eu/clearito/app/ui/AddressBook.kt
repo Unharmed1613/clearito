@@ -23,7 +23,7 @@ import eu.clearito.app.data.statusText
 fun AskAddressBook(form: Form, state: AppState) {
     val done = { form.run { addressBookAsked() } }
     AddressBook(form, state, null) {
-        if (form.matches == null) SideButton(stringResource(R.string.skip), !form.busy, done)
+        if (form.comparison == null) SideButton(stringResource(R.string.skip), !form.busy, done)
         else MainButton(stringResource(R.string.next), !form.busy, done)
     }
 }
@@ -38,12 +38,13 @@ fun AddressBook(
 ) {
     val context = LocalContext.current
     var refused by remember { mutableStateOf(false) }
-    val compare = { form.run { form.matches = findByNumber() } }
+    val compare = { form.run { form.comparison = findByNumber() } }
     val launcher = rememberLauncherForActivityResult(RequestPermission()) {
         refused = !it
         if (it) compare()
     }
-    val matches = form.matches
+    val comparison = form.comparison
+    val matches = comparison?.found
     Page(
         stringResource(R.string.address_book_title),
         onBack,
@@ -57,6 +58,9 @@ fun AddressBook(
             moreButtons()
         },
     ) {
+        if (comparison != null && comparison.next > 0) {
+            Body(stringResource(R.string.address_book_partly, comparison.compared, comparison.total))
+        }
         when {
             matches == null -> Body(stringResource(R.string.address_book_text))
             matches.isEmpty() -> Body(stringResource(R.string.nobody_found))

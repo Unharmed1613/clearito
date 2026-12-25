@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import eu.clearito.app.R
 import eu.clearito.app.data.Account
 import eu.clearito.app.data.ApiException
+import eu.clearito.app.data.Comparison
 import eu.clearito.app.data.Confirmed
 import eu.clearito.app.data.Match
 import eu.clearito.app.data.Step
@@ -58,7 +59,7 @@ class Form(application: Application) : AndroidViewModel(application) {
         private set
 
     /** Who was found by the address book. Null before that. */
-    var matches by mutableStateOf<List<Match>?>(null)
+    var comparison by mutableStateOf<Comparison<Match>?>(null)
 
     /** The user has seen the warning about this waiting period since the app was opened. */
     var seenWait by mutableStateOf<Long?>(null)
@@ -141,7 +142,7 @@ class Form(application: Application) : AndroidViewModel(application) {
         sentTo = null
         confirmed = null
         otherPin = ""
-        matches = null
+        comparison = null
     }
 
     suspend fun showCode() {

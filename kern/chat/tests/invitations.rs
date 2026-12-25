@@ -3,9 +3,12 @@
 mod common;
 
 use clearito_chat::{ChatError, ContactState, InvitationKind, Opened};
-use common::{DAY, MINUTE, Make, NOW, Net, Phone, friends, settle, strangers};
+use common::{DAY, MINUTE, Make, NOW, Net, Phone, friends, impostor, settle, strangers};
 
 for_all_suites! {
+    impostor_with_a_code_is_not_checked scan_before_the_answer_arrives
+    answer_does_not_hide_a_wrong_key request_does_not_hide_a_wrong_key
+    request_of_a_scanned_new_phone request_does_not_hide_the_warning_about_a_contact
     code_verifies_both_sides link_works_once expired_link_becomes_a_request
     code_is_accepted_for_one_hour withdrawn_link_becomes_a_request own_code wrong_key_sends_nothing
     verify_existing_contact wrong_secret_verifies_nobody scan_answers_open_request
@@ -249,4 +252,117 @@ fn blocked_contact_stays_blocked(make: Make) {
     ));
     settle(&mut net, &mut a, &mut b, NOW);
     assert_eq!(b.state(&a.account()), ContactState::Blocked);
+}
+
+fn impostor_with_a_code_is_not_checked(make: Make) {
+    let (mut net, mut a, mut b) = friends(make);
+    let mut mallory = impostor(make, b.account());
+    let code = a.chat.invite(InvitationKind::Code, NOW).unwrap();
+    mallory.chat.open_invitation(&code, NOW).unwrap();
+    mallory.work(&mut net, NOW);
+    assert_eq!(net.waiting(&a), 1);
+    a.work(&mut net, NOW);
+    assert_eq!(seen(&a, &b), Some((ContactState::Accepted, false)));
+    assert!(!a.contact(&b.account(), NOW).unwrap().new_phone);
+    assert!(
+        a.chat.invitation_is_open(&code.secret, NOW).unwrap(),
+        "not used up"
+    );
+    assert_chat_works(&mut a, &mut b);
+}
+
+/// The answer is already on its way when the code is scanned.
+fn scan_before_the_answer_arrives(make: Make) {
+    let (mut net, mut a, mut b) = strangers(make);
+    b.chat.request(&a.account(), None, NOW).unwrap();
+    settle(&mut net, &mut a, &mut b, NOW);
+    a.chat.accept(&b.account(), NOW).unwrap();
+    a.work(&mut net, NOW);
+    assert_eq!(net.waiting(&b), 1);
+    assert_eq!(scan(&mut a, &mut b, InvitationKind::Code, NOW), Opened::Requested);
+    settle(&mut net, &mut a, &mut b, NOW);
+    assert_eq!((seen(&a, &b), seen(&b, &a)), (CHECKED, CHECKED));
+    assert_chat_works(&mut a, &mut b);
+}
+
+/// A server that has its own keys for the account of A, and B, who has asked "A" with them.
+fn swapped(make: Make) -> (Net, Phone, Phone, Phone) {
+    let (_, a, mut b) = strangers(make);
+    let mut net = Net::default();
+    let mut fake = Phone::with_account(make, Some(a.account()), "Anna");
+    settle(&mut net, &mut fake, &mut b, NOW);
+    b.chat.address_missing().unwrap();
+    settle(&mut net, &mut fake, &mut b, NOW);
+    (net, a, b, fake)
+}
+
+fn assert_warned(b: &Phone, a: &Phone, state: ContactState) {
+    let contact = b.contact(&a.account(), NOW).unwrap();
+    assert_eq!(contact.state, state);
+    assert!(contact.key_mismatch && !contact.verified && !contact.new_phone);
+}
+
+fn answer_does_not_hide_a_wrong_key(make: Make) {
+    let (mut net, mut a, mut b, mut fake) = swapped(make);
+    b.chat.request(&a.account(), None, NOW).unwrap();
+    settle(&mut net, &mut fake, &mut b, NOW);
+    fake.chat.accept(&b.account(), NOW).unwrap();
+    fake.work(&mut net, NOW);
+    assert_eq!(net.waiting(&b), 1);
+    scan(&mut a, &mut b, InvitationKind::Code, NOW);
+    b.work(&mut net, NOW);
+    assert_warned(&b, &a, ContactState::Requested);
+    assert_eq!(net.waiting(&fake), 0, "nothing goes out");
+}
+
+fn request_does_not_hide_a_wrong_key(make: Make) {
+    for warned_first in [false, true] {
+        let (mut net, mut a, mut b, mut fake) = swapped(make);
+        scan(&mut a, &mut b, InvitationKind::Code, NOW);
+        if warned_first {
+            b.work(&mut net, NOW);
+        }
+        fake.chat.request(&b.account(), None, NOW).unwrap();
+        fake.work(&mut net, NOW);
+        assert_eq!(net.waiting(&b), 1);
+        b.work(&mut net, NOW);
+        assert_warned(&b, &a, ContactState::Requested);
+        assert_eq!(net.waiting(&fake), 0, "nothing goes out");
+    }
+}
+
+fn request_of_a_scanned_new_phone(make: Make) {
+    let (mut net, a, mut b) = friends(make);
+    let mut new = Phone::with_account(make, Some(a.account()), "Anna");
+    new.work(&mut net, NOW);
+    new.chat.request(&b.account(), None, NOW).unwrap();
+    new.work(&mut net, NOW);
+    assert_eq!(net.waiting(&b), 1);
+    assert_eq!(
+        scan(&mut new, &mut b, InvitationKind::Code, NOW),
+        Opened::Requested
+    );
+    settle(&mut net, &mut new, &mut b, NOW);
+    assert_eq!((seen(&new, &b), seen(&b, &new)), (CHECKED, CHECKED));
+    assert_chat_works(&mut new, &mut b);
+}
+
+fn request_does_not_hide_the_warning_about_a_contact(make: Make) {
+    let (_, mut a, mut b) = friends(make);
+    let mut net = Net::default();
+    let mut fake = Phone::with_account(make, Some(a.account()), "Anna");
+    settle(&mut net, &mut fake, &mut b, NOW);
+    b.chat.address_missing().unwrap();
+    settle(&mut net, &mut fake, &mut b, NOW);
+    let mut code = a.chat.invite(InvitationKind::Code, NOW).unwrap();
+    code.fingerprint[0] ^= 1;
+    b.chat.open_invitation(&code, NOW).unwrap();
+    b.work(&mut net, NOW);
+    assert_warned(&b, &a, ContactState::Accepted);
+    fake.chat.request(&b.account(), None, NOW).unwrap();
+    fake.work(&mut net, NOW);
+    b.work(&mut net, NOW);
+    assert_warned(&b, &a, ContactState::Accepted);
+    assert_eq!(net.waiting(&fake), 0, "nothing goes out");
+    assert_chat_works(&mut a, &mut b);
 }

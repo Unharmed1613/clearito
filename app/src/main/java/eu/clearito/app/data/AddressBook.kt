@@ -2,6 +2,7 @@ package eu.clearito.app.data
 
 import android.content.ContentResolver
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import java.io.IOException
 
 class BookEntry(val name: String, val number: String)
 
@@ -38,6 +39,30 @@ fun numbersToMatch(
         val number = normalize(entry.number) ?: continue
         if (!testOnly || TEST_NUMBER.matches(number)) putIfAbsent(number, entry.name)
     }
+}
+
+/**
+ * What came of comparing [compared] of [total] numbers. The next time begins at [next], which is 0
+ * if the end was reached.
+ */
+class Comparison<T>(val found: List<T>, val compared: Int, val total: Int, val next: Int)
+
+/** Asks for blocks of [numbers] from [start] on. If it is too much for a day, the result is what was found so far. */
+inline fun <T> compare(numbers: List<String>, start: Int, ask: (List<String>) -> List<T>): Comparison<T> {
+    val first = if (start < numbers.size) start else 0
+    val found = mutableListOf<T>()
+    var next = first
+    for (block in blocks(numbers.drop(first))) {
+        try {
+            found += ask(block)
+        } catch (e: Exception) {
+            val expected = e is IOException || (e as? ApiException)?.code == "too_many_numbers"
+            if (next == first || !expected) throw e
+            return Comparison(found, next - first, numbers.size, next)
+        }
+        next += block.size
+    }
+    return Comparison(found, next - first, numbers.size, 0)
 }
 
 fun blocks(numbers: Collection<String>): List<List<String>> = numbers.chunked(BLOCK)

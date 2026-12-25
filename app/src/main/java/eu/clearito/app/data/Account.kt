@@ -315,17 +315,20 @@ class Account private constructor(private val context: Context) {
     suspend fun openInvitation(text: String) = change { openInvitation(text, now()) }
 
     /** Who from the address book wants to be found. Only the numbers go to the server. */
-    suspend fun findByNumber(): List<Match> = run {
+    suspend fun findByNumber(): Comparison<Match> = run {
         val entries = readAddressBook(context.contentResolver)
         val names = numbersToMatch(entries, BuildConfig.TEST_NUMBERS_ONLY, ::germanMobile)
-        val found = blocks(names.keys).flatMap { block ->
+        // Sorted, so that the next time can go on where this one had to stop.
+        val result = compare(names.keys.sorted(), prefs.getInt(COMPARED, 0)) { block ->
             val matches = authorized("POST", "/contacts/match", json("numbers" to JSONArray(block))).getJSONArray("matches")
             List(matches.length()) { matches.getJSONObject(it) }
         }
-        found.map { Match(it.getString("account"), names[it.getString("number")].orEmpty()) }
+        prefs.edit { putInt(COMPARED, result.next) }
+        val found = result.found.map { Match(it.getString("account"), names[it.getString("number")].orEmpty()) }
             .filter { it.account != state.value.id && it.name.isNotEmpty() }
             .distinctBy { it.account }
             .sortedWith(compareBy(Collator.getInstance(), Match::name))
+        Comparison(found, result.compared, result.total, result.next)
     }
 
     /** The user has seen the suggestion to set a PIN. */
@@ -623,6 +626,9 @@ class Account private constructor(private val context: Context) {
         private const val RESTORE = "restore"
         private const val OWN_WAIT = "own_wait"
         private const val PIN_SUGGESTED = "pin_suggested"
+
+        /** How many numbers of the address book were compared before a limit was reached. */
+        private const val COMPARED = "compared"
 
         /** The user has confirmed the deletion, but maybe the server has not heard of it. */
         private const val DELETING = "deleting"

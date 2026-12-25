@@ -135,10 +135,9 @@ fn record_travels_with_the_welcome(make: Make) {
         ..packet.clone()
     };
     assert!(b.receive(&forged.encode()).is_err());
-    assert_eq!(
-        b.receive(&packet.encode()).unwrap(),
-        [clearito_chat::Event::ContactsChanged]
-    );
+    assert_eq!(b.receive(&packet.encode()).unwrap(), []);
+    b.work(&mut net, NOW);
+    assert_eq!(b.state(&a.account()), clearito_chat::ContactState::Incoming);
 }
 
 fn last_resort_is_due_every_week(make: Make) {

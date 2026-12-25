@@ -24,6 +24,24 @@ Each phone keeps one row per other account.
 | Declined | Kept for 7 days, only to ignore repetitions. Not shown. | 7 days, or a valid invitation |
 | Blocked | Everything from them is dropped unread, whatever key they use. | Unblocking → Accepted if it was accepted before, otherwise gone |
 
+### Who may ask in the name of an account
+
+A phone signs its own device record, so a modified app can put any account id into it. That a request
+decrypts proves only that the sender has the account key in the record, not that this key belongs to
+the account. Only two sources can say so: the server and an invitation.
+
+- A request takes effect at once only if its key is already known for the account, or fits the
+  fingerprint of an invitation that the user has opened.
+- Any other request is **held**: it is stored apart, not shown and not answered, until the phone has
+  looked the account up. If the server names the same key, the request goes on. If not, it is
+  deleted together with its chat. A valid secret is not used up before that.
+- At most 100 requests are held, the oldest ones are dropped. If the server cannot find the account, the phone
+  asks three times, with growing pauses, and then forgets the request.
+- `Accept` and `CardWanted` need no lookup, they only count with the key that is already known.
+
+If the user has opened an invitation, its fingerprint decides, also about an `Accept` that was already on its way.
+Whoever does not fit gets nothing, and the warning stays until a code fits.
+
 ### Tasks
 
 Whatever has to go to the server is a row in `tasks`. A packet is encrypted when the task is handed out,
@@ -64,7 +82,16 @@ key cannot be noticed, so such contacts are shown as not checked.
 
 ## Consequences
 
-- A login is needed for a request and for `CardWanted`, for nothing else.
+- A login is needed to deliver a request or `CardWanted`, and for lookups, for nothing else.
+- Each request from an unknown key costs a lookup. The server learns nothing new about who asks whom, as the request
+  itself was delivered with a login. It does learn when the phone has fetched the request. Many forged
+  requests can use up the 60 lookups of a day and so delay genuine ones.
+- A server that hands out wrong keys can still forge requests. Only an invitation reveals that.
 - Keys change every 30 days and with each block. After a regular change the old delivery key works for 7
   more days, after a block it stops at once. Old envelope keys stay readable for 14 days.
 - A phone that was offline for longer than the keys last finds its way back with one login.
+
+## For the reviewers
+
+- Is every way covered in which a message can make a phone believe that a key belongs to an account?
+- Is it enough that the server vouches for the key of somebody who asks, until both check each other?

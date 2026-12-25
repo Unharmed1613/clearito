@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, Row as SqlRow, Transaction, params
 
 use crate::content::{Card, Content, MessageId};
 use crate::engine::{ChatEngine, ChatError, Event, delete_chat, hash, store, write};
+use crate::held::{self, Held};
 use crate::tasks::{self, Kind};
 use crate::{account, address, invitations};
 
@@ -311,6 +312,36 @@ impl Row {
         self.fingerprint.is_none_or(|f| f == hash(account_key))
     }
 
+    /// Whether the key is known to be right from an invitation.
+    fn is_invited(&self, account_key: &[u8]) -> bool {
+        self.fingerprint.is_some() && self.fits_invitation(account_key)
+    }
+
+    /// Whether nothing contradicts that somebody with this key is the one the user means.
+    fn trusts(&self, account_key: &[u8]) -> bool {
+        // What is known about a contact stays valid while an invitation is still being checked.
+        let known = self.state == ContactState::Accepted && self.has_key(account_key);
+        known || self.is_invited(account_key) || (self.fingerprint.is_none() && !self.key_mismatch)
+    }
+
+    /// Whether the other side has not been sent the secret of the invitation yet.
+    fn secret_is_unsent(&self, tx: &Connection) -> Result<bool, ChatError> {
+        Ok(self.route == Route::CheckKey || tasks::request_of(tx, &self.account)?.is_some())
+    }
+
+    /// The key fits the invitation. An `unsent` secret goes to the other side.
+    fn settle_invitation(&mut self, tx: &Connection, unsent: bool, now: i64) -> Result<(), ChatError> {
+        if let Some(secret) = self.secret.filter(|_| unsent) {
+            tasks::enqueue(tx, &self.account, Kind::Verify, Some(&secret), now)?;
+        }
+        if self.route == Route::CheckKey {
+            self.route = Route::Ok;
+        }
+        (self.fingerprint, self.secret) = (None, None);
+        (self.verified, self.new_phone, self.key_mismatch) = (true, false, false);
+        Ok(())
+    }
+
     /// Everything that depends on the account key has to be learned again.
     pub fn set_peer(&mut self, peer: &Peer) {
         if !self.has_key(&peer.account_key) {
@@ -367,7 +398,8 @@ impl Row {
         for chat in self.chats(tx)? {
             let sql = "SELECT EXISTS (SELECT 1 FROM messages WHERE chat = ?1)";
             let has_messages: bool = tx.query_row(sql, [chat], |r| r.get(0))?;
-            if Some(chat) != self.chat && Some(chat) != self.request_chat && !has_messages {
+            let used = Some(chat) == self.chat || Some(chat) == self.request_chat;
+            if !used && !has_messages && !held::is_held(tx, &chat)? {
                 delete_chat(tx, mls, &chat)?;
             }
         }
@@ -430,15 +462,36 @@ pub(crate) fn address_fetched(
     envelope_key: &[u8],
     now: i64,
 ) -> Result<(), ChatError> {
-    let row = Row::load(tx, account)?.filter(|row| row.route.needs_lookup());
-    let Some(mut row) = row else {
-        return Ok(());
-    };
     let peer = mls.verify_record(record)?;
     if peer.account != *account {
         return Err(MlsError::Invalid("record belongs to another account".into()).into());
     }
     let public = mls.verify_envelope_key(envelope_key, &peer)?;
+    if let Some(row) = Row::load(tx, account)?.filter(|row| row.route.needs_lookup()) {
+        address_changed(tx, row, &peer, public, now)?;
+    }
+    let Some(held) = held::release(tx, mls, &peer)? else {
+        return Ok(());
+    };
+    let (chat, row) = (held.chat, Row::load(tx, account)?);
+    let ignored = match &row {
+        Some(row) => ignores(tx, row, &held)?,
+        None => false,
+    };
+    if ignored || !answer(tx, mls, row, held, now)? {
+        delete_chat(tx, mls, &chat)?;
+    }
+    Ok(())
+}
+
+/// What the address means for a contact that could not be reached or has to be checked.
+fn address_changed(
+    tx: &Transaction,
+    mut row: Row,
+    peer: &Peer,
+    public: Vec<u8>,
+    now: i64,
+) -> Result<(), ChatError> {
     let route = std::mem::replace(&mut row.route, Route::Ok);
     row.locked_until = 0;
     if !row.has_key(&peer.account_key) {
@@ -449,7 +502,7 @@ pub(crate) fn address_fetched(
             return row.save(tx);
         }
         let checked = row.fingerprint.is_some() && row.fits_invitation(&peer.account_key);
-        new_phone(tx, &mut row, &peer, checked)?;
+        new_phone(tx, &mut row, peer, checked)?;
         if !checked {
             (row.fingerprint, row.secret) = (None, None);
         }
@@ -461,7 +514,7 @@ pub(crate) fn address_fetched(
     match route {
         Route::KeyInvalid => {
             (row.route, row.route_due) = (Route::CardWanted, now + CARD_WAIT);
-            tasks::enqueue(tx, account, Kind::CardWanted, None, now)?;
+            tasks::enqueue(tx, &row.account, Kind::CardWanted, None, now)?;
         }
         Route::CheckKey => {
             // The server still knows the old key, so the invitation shows a wrong one.
@@ -486,7 +539,16 @@ pub(crate) fn handle(
     let before = row.as_ref().and_then(|row| row.visible(now));
     let mut events = Vec::new();
     let handled = match (row, content) {
-        (row, Content::Request { card, secret }) => request(tx, mls, row, peer, chat, card, secret, now)?,
+        (row, Content::Request { card, secret }) => {
+            let held = Held {
+                peer: peer.clone(),
+                chat: *chat,
+                card,
+                secret,
+                received: now,
+            };
+            request(tx, mls, row, held, now)?
+        }
         (Some(row), content) if row.has_key(&peer.account_key) => {
             from_contact(tx, mls, row, peer, chat, id, content, now, &mut events)?
         }
@@ -529,9 +591,18 @@ fn from_contact(
         matches!(content, Content::Accept(_)),
     );
     if accepted || was_requested {
+        if was_requested && !row.trusts(&peer.account_key) {
+            // The code shows that somebody else has answered. They get nothing.
+            row.key_mismatch = true;
+            row.save(tx)?;
+            return Ok(true);
+        }
         row.enter(ContactState::Accepted, now);
         row.chat = Some(*chat);
-        (row.fingerprint, row.secret) = (None, None);
+        if row.is_invited(&peer.account_key) {
+            let unsent = row.secret_is_unsent(tx)?;
+            row.settle_invitation(tx, unsent, now)?;
+        }
         tasks::drop_kind(tx, &account, Kind::Request)?;
     }
     match content {
@@ -568,43 +639,76 @@ fn from_contact(
     Ok(true)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Somebody asks. Until it is certain that the account is theirs, the request has no effect.
 fn request(
     tx: &Transaction,
     mls: &dyn MlsEngine,
     row: Option<Row>,
-    peer: &Peer,
-    chat: &ChatId,
-    card: Card,
-    secret: Option<[u8; 16]>,
+    request: Held,
     now: i64,
 ) -> Result<bool, ChatError> {
+    if let Some(row) = row {
+        if ignores(tx, &row, &request)? {
+            return Ok(false);
+        }
+        let key = &request.peer.account_key;
+        if row.has_key(key) || row.is_invited(key) {
+            return answer(tx, mls, Some(row), request, now);
+        }
+    }
+    held::hold(tx, mls, &request)?;
+    Ok(true)
+}
+
+/// Whether the request is dropped without an answer.
+fn ignores(tx: &Connection, row: &Row, request: &Held) -> Result<bool, ChatError> {
+    Ok(match row.state {
+        ContactState::Blocked => true,
+        ContactState::Declined => {
+            request.received < row.since + REQUEST_AGAIN
+                && !invitations::is_open(tx, request.secret.as_ref(), request.received)?
+        }
+        _ => false,
+    })
+}
+
+/// The key belongs to the account, according to the server or to an invitation.
+fn answer(
+    tx: &Transaction,
+    mls: &dyn MlsEngine,
+    row: Option<Row>,
+    request: Held,
+    now: i64,
+) -> Result<bool, ChatError> {
+    let Held {
+        peer,
+        chat,
+        card,
+        secret,
+        received,
+    } = request;
+    let mut row = row.unwrap_or_else(|| Row::new(peer.account, ContactState::Declined, now));
+    let state = row.state;
+    let has_key = row.has_key(&peer.account_key);
+    if matches!(state, ContactState::Requested | ContactState::Accepted) && !row.trusts(&peer.account_key) {
+        // It is not the person with the code. The warning stays until a code fits.
+        row.key_mismatch = true;
+        row.save(tx)?;
+        row.delete_spare_chats(tx, mls)?;
+        return Ok(true);
+    }
     let invited = match secret {
-        Some(secret) => invitations::redeem(tx, &secret, now)?,
+        Some(secret) => invitations::redeem(tx, &secret, received)?,
         None => false,
     };
-    let recent = |row: &Row| now < row.since + REQUEST_AGAIN;
-    let (mut row, state) = match row {
-        Some(row) if row.state == ContactState::Declined && recent(&row) && !invited => return Ok(false),
-        Some(row) => {
-            let state = row.state;
-            (row, state)
-        }
-        None => (
-            Row::new(peer.account, ContactState::Declined, now),
-            ContactState::Declined,
-        ),
-    };
-    let same_key = match &row.account_key {
-        Some(key) => *key == peer.account_key,
-        // Requested, but the server has not been asked for the key yet.
-        None => state == ContactState::Requested && row.fits_invitation(&peer.account_key),
-    };
+    let scanned = row.is_invited(&peer.account_key);
+    let unsent = row.secret_is_unsent(tx)?;
+    let same_key = has_key || (state == ContactState::Requested && (row.account_key.is_none() || scanned));
     match state {
         ContactState::Blocked => return Ok(false),
         ContactState::Requested | ContactState::Accepted if same_key => {
             if state == ContactState::Accepted {
-                if row.chat == Some(*chat) {
+                if row.chat == Some(chat) {
                     return Ok(true);
                 }
                 // Late, both sides use another chat already.
@@ -613,35 +717,40 @@ fn request(
                 }
             }
             // Both asked, or they never got the answer and ask again.
-            let scanned = row.fingerprint.is_some() && row.fits_invitation(&peer.account_key);
-            let checked = invited || scanned || row.verified;
-            row.set_peer(peer);
+            let checked = invited || row.verified;
+            row.set_peer(&peer);
             row.verified = checked;
             row.new_phone &= !invited;
-            row.chat = Some(row.request_chat.map_or(*chat, |own| own.min(*chat)));
+            row.chat = Some(row.request_chat.map_or(chat, |own| own.min(chat)));
             row.confirmed = false;
-            tasks::drop_kind(tx, &row.account, Kind::Request)?;
-            row.apply_card(mls, peer, card)?;
+            row.apply_card(mls, &peer, card)?;
             accept_request(tx, &mut row, now)?;
+            if scanned {
+                row.settle_invitation(tx, unsent, now)?;
+            }
+            tasks::drop_kind(tx, &row.account, Kind::Request)?;
         }
         ContactState::Accepted => {
-            new_phone(tx, &mut row, peer, invited)?;
-            (row.fingerprint, row.secret) = (None, None);
-            row.chat = Some(*chat);
-            row.apply_card(mls, peer, card)?;
+            new_phone(tx, &mut row, &peer, invited)?;
+            row.chat = Some(chat);
+            row.apply_card(mls, &peer, card)?;
             accept_request(tx, &mut row, now)?;
+            if scanned {
+                row.settle_invitation(tx, unsent, now)?;
+            }
+            (row.fingerprint, row.secret) = (None, None);
             row.delete_spare_chats(tx, mls)?;
         }
-        ContactState::Incoming if row.chat == Some(*chat) => row.apply_card(mls, peer, card)?,
+        ContactState::Incoming if row.chat == Some(chat) => row.apply_card(mls, &peer, card)?,
         ContactState::Incoming | ContactState::Requested | ContactState::Declined => {
             tasks::drop_all(tx, &row.account)?;
             let own_name = row.own_name.take();
             row = Row::new(peer.account, ContactState::Incoming, now);
             row.own_name = own_name;
-            row.set_peer(peer);
-            row.chat = Some(*chat);
+            row.set_peer(&peer);
+            row.chat = Some(chat);
             row.verified = invited;
-            row.apply_card(mls, peer, card)?;
+            row.apply_card(mls, &peer, card)?;
             row.delete_spare_chats(tx, mls)?;
             if invited {
                 accept_request(tx, &mut row, now)?;
@@ -789,6 +898,7 @@ impl ChatEngine {
         row.route = Route::Ok;
         row.save(&tx)?;
         tasks::drop_all(&tx, account)?;
+        held::drop_all(&tx, &*self.mls, account)?;
         address::replace(&tx, &*self.mls, false, now)?;
         send_cards(&tx, now)?;
         Ok(tx.commit()?)

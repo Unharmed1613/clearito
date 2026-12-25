@@ -5,6 +5,7 @@ pub mod content;
 pub mod db;
 mod engine;
 pub mod envelope;
+mod held;
 mod invitations;
 mod packet;
 mod tasks;

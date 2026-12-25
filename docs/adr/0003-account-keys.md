@@ -18,6 +18,7 @@ MLS authenticates a device by its signature key, but does not say which account 
 ## Consequences
 
 - A server that swaps only the record or only the key package is noticed at once. A server that swaps both, with an own account key, is only noticed when users verify each other (stage 3).
+- The record is signed with the key it contains, so it does not prove that the account id is genuine. Whoever receives one has to ask the server or an invitation which key belongs to the account, see 0006.
 - After a recovery an account has a new account key. Contacts have to be told.
 - Private keys only exist in the encrypted database of the core and never cross the Kotlin interface.
 
@@ -25,4 +26,5 @@ MLS authenticates a device by its signature key, but does not say which account 
 
 - Is the signed text of the record and of the login unambiguous and separated from everything MLS signs?
 - Is it enough to bind the record to the leaf when a chat starts? Renewals may not change the identity, which the core checks.
+- Does anything rely on the account id in a record without having checked its key against another source?
 - Is the login safe against a server that forwards random numbers from another server?

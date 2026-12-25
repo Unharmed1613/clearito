@@ -10,6 +10,7 @@ use crate::address;
 use crate::contacts::{self, Route, Row};
 use crate::content::{Content, MessageId};
 use crate::engine::{ChatEngine, ChatError, insert_chat, random_id, seal, write};
+use crate::held;
 
 const MINUTE: i64 = 60;
 const HOUR: i64 = 60 * MINUTE;
@@ -103,7 +104,7 @@ impl Kind {
     }
 }
 
-struct Stored {
+pub(crate) struct Stored {
     id: i64,
     account: AccountId,
     /// `None` was written by a newer version of the app.
@@ -185,7 +186,7 @@ fn postpone(tx: &Connection, id: i64, due: i64) -> Result<(), ChatError> {
     Ok(())
 }
 
-fn request_of(tx: &Connection, account: &AccountId) -> Result<Option<Stored>, ChatError> {
+pub(crate) fn request_of(tx: &Connection, account: &AccountId) -> Result<Option<Stored>, ChatError> {
     let sql = format!("SELECT {COLUMNS} FROM tasks WHERE account = ?1 AND kind = 'request'");
     Ok(tx.query_row(&sql, [account], read).optional()?)
 }
@@ -230,6 +231,9 @@ fn choose(
         row.locked_until = now + LEASE;
         row.save(tx)?;
         return Ok(Some(Task::FetchAddress { account: row.account }));
+    }
+    if let Some(account) = held::next_lookup(tx, now)? {
+        return Ok(Some(Task::FetchAddress { account }));
     }
     let sql = format!("SELECT {COLUMNS} FROM tasks ORDER BY kind != 'card_wanted', id");
     let tasks: Vec<Stored> = tx.prepare(&sql)?.query_map([], read)?.collect::<Result<_, _>>()?;
@@ -369,7 +373,7 @@ impl ChatEngine {
         Ok(self.db.execute_batch(
             "BEGIN IMMEDIATE;
              UPDATE tasks SET locked_until = 0; UPDATE contacts SET locked_until = 0;
-             UPDATE address SET locked_until = 0;
+             UPDATE address SET locked_until = 0; UPDATE held_requests SET locked_until = 0;
              COMMIT;",
         )?)
     }
@@ -425,8 +429,15 @@ impl ChatEngine {
     /// `TakePackage` or `FetchAddress` did not work.
     pub fn lookup_failed(&mut self, account: &AccountId, why: Failure, now: i64) -> Result<(), ChatError> {
         let tx = write(&mut self.db)?;
+        match why {
+            Failure::Deleted => held::drop_all(&tx, &*self.mls, account)?,
+            Failure::TooMany { retry_after } => held::postpone(&tx, account, now + retry_after)?,
+            Failure::Unreachable | Failure::DeliveryKeyInvalid => {
+                held::not_found(&tx, &*self.mls, account, now)?
+            }
+        }
         let Some(mut row) = Row::load(&tx, account)? else {
-            return Ok(());
+            return Ok(tx.commit()?);
         };
         let due = match why {
             Failure::Deleted => {

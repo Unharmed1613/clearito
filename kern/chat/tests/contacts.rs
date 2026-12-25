@@ -3,9 +3,12 @@
 mod common;
 
 use clearito_chat::{ChatError, ContactState, Event, Failure, Task};
-use common::{DAY, MINUTE, Make, NOW, Net, Phone, friends, settle, strangers};
+use common::{DAY, MINUTE, Make, NOW, Net, Phone, friends, impostor, settle, strangers};
 
 for_all_suites! {
+    impostor_does_not_replace_a_contact impostor_does_not_answer_a_request impostor_is_not_shown
+    request_waits_for_the_server forged_requests_do_not_pile_up
+    held_requests_of_a_blocked_contact_are_dropped a_repeated_request_is_held_once request_of_a_deleted_account_is_dropped
     request_and_accept declined_sender_learns_nothing request_can_be_repeated_after_seven_days
     declined_for_seven_days requests_cross requests_cross_and_one_is_lost lost_accept_is_repeated
     lost_confirm_is_harmless restart_at_every_step text_before_acceptance_is_ignored
@@ -65,7 +68,8 @@ fn request_and_accept(make: Make) {
         assert!(!c.verified && !c.new_phone && !c.gone && !c.may_repeat && !c.reserved_name);
     }
     assert_eq!(net.logins, [a.account()], "only the request needed a login");
-    assert_eq!((changes(&a), changes(&b)), (1, 1));
+    // B learns of the request from the lookup, not from an envelope.
+    assert_eq!((changes(&a), changes(&b)), (1, 0));
     assert_connected(&mut a, &mut b);
 }
 
@@ -288,7 +292,7 @@ fn restart_at_every_step(make: Make) {
         work(&mut a, &mut b);
         b.chat.accept(&a.account(), NOW).unwrap();
         work(&mut a, &mut b);
-        assert_eq!((changes(&a), changes(&b)), (1, 1), "reported: {reported}");
+        assert_eq!((changes(&a), changes(&b)), (1, 0), "reported: {reported}");
         assert_connected(&mut a, &mut b);
     }
 }
@@ -439,7 +443,7 @@ fn stage_2_database_opens(make: Make) {
         .db()
         .execute_batch(
             "DROP TABLE contacts; DROP TABLE tasks; DROP TABLE address; DROP TABLE old_envelope_keys;
-             DROP TABLE invitations;",
+             DROP TABLE invitations; DROP TABLE held_requests;",
         )
         .unwrap();
     let sql = "SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE type = 'table'
@@ -510,4 +514,132 @@ fn offline_server_is_asked_again_later(make: Make) {
     a.report(task, Err(Failure::Unreachable), NOW + 7200);
     settle(&mut net, &mut a, &mut b, NOW + DAY);
     assert_eq!(b.state(&a.account()), ContactState::Incoming);
+}
+
+/// The record of a phone is signed by itself, so anybody can write any account into it.
+fn impostor_does_not_replace_a_contact(make: Make) {
+    let (mut net, mut a, mut b) = friends(make);
+    let before = a.contact(&b.account(), NOW);
+    let mut mallory = impostor(make, b.account());
+    mallory.chat.request(&a.account(), None, NOW).unwrap();
+    mallory.work(&mut net, NOW);
+    assert_eq!(net.waiting(&a), 1);
+    a.work(&mut net, NOW);
+    assert_eq!(a.contact(&b.account(), NOW), before);
+    assert_eq!(net.waiting(&mallory), 0, "nothing goes to them");
+    assert_connected(&mut a, &mut b);
+}
+
+fn impostor_does_not_answer_a_request(make: Make) {
+    let (mut net, mut a, mut b) = strangers(make);
+    a.chat.request(&b.account(), None, NOW).unwrap();
+    let mut mallory = impostor(make, b.account());
+    mallory.chat.request(&a.account(), None, NOW).unwrap();
+    mallory.work(&mut net, NOW);
+    a.work(&mut net, NOW);
+    assert_eq!(a.state(&b.account()), ContactState::Requested);
+    assert_eq!(net.waiting(&mallory), 0);
+    b.work(&mut net, NOW);
+    b.chat.accept(&a.account(), NOW).unwrap();
+    settle(&mut net, &mut a, &mut b, NOW);
+    assert_connected(&mut a, &mut b);
+}
+
+fn impostor_is_not_shown(make: Make) {
+    let (mut net, mut a, b) = strangers(make);
+    let mut mallory = impostor(make, b.account());
+    mallory.chat.request(&a.account(), None, NOW).unwrap();
+    mallory.work(&mut net, NOW);
+    a.work(&mut net, NOW);
+    assert_eq!(a.contact(&b.account(), NOW), None);
+}
+
+fn request_waits_for_the_server(make: Make) {
+    let (mut net, mut a, mut b) = strangers(make);
+    a.chat.request(&b.account(), None, NOW).unwrap();
+    a.work(&mut net, NOW);
+    let envelope = net.fetch(&b.device()).remove(0);
+    b.chat.receive(&envelope, NOW).unwrap();
+    assert_eq!(b.contact(&a.account(), NOW), None);
+    b.reopen();
+    let task = b.chat.next_task(NOW).unwrap().unwrap();
+    assert!(matches!(task, Task::FetchAddress { account } if account == a.account()));
+    b.report(task, Err(Failure::Unreachable), NOW);
+    assert!(b.chat.next_task(NOW).unwrap().is_none(), "not again at once");
+    b.work(&mut net, NOW + DAY);
+    assert_eq!(b.state(&a.account()), ContactState::Incoming);
+    b.chat.accept(&a.account(), NOW + DAY).unwrap();
+    settle(&mut net, &mut a, &mut b, NOW + DAY);
+    assert_connected(&mut a, &mut b);
+}
+
+fn request_of_a_deleted_account_is_dropped(make: Make) {
+    let (mut net, mut a, mut b) = strangers(make);
+    a.chat.request(&b.account(), None, NOW).unwrap();
+    a.work(&mut net, NOW);
+    net.deleted.insert(a.account());
+    b.work(&mut net, NOW);
+    assert_eq!(b.contact(&a.account(), NOW), None);
+    assert!(b.chat.next_task(NOW + 6 * DAY).unwrap().is_none());
+}
+
+fn held(phone: &Phone) -> (i64, i64) {
+    let sql = "SELECT (SELECT count(*) FROM held_requests), (SELECT count(*) FROM chats)";
+    phone
+        .db()
+        .query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+}
+
+/// Requests in the name of accounts that do not exist must not use up the lookups of a day.
+fn forged_requests_do_not_pile_up(make: Make) {
+    let (mut net, mut a, _) = strangers(make);
+    for i in 0..101u8 {
+        let mut mallory = impostor(make, [i; 16]);
+        mallory.chat.request(&a.account(), None, NOW).unwrap();
+        mallory.work(&mut net, NOW);
+    }
+    for envelope in net.fetch(&a.device()) {
+        a.chat.receive(&envelope, NOW).unwrap();
+    }
+    assert_eq!(held(&a), (100, 100), "the oldest one is dropped");
+    let mut lookups = 0;
+    for hour in 0..72 {
+        let now = NOW + hour * 60 * MINUTE;
+        while let Some(task) = a.chat.next_task(now).unwrap() {
+            lookups += 1;
+            a.report(task, Err(Failure::Unreachable), now);
+        }
+    }
+    assert_eq!((lookups, held(&a)), (300, (0, 0)));
+}
+
+fn held_requests_of_a_blocked_contact_are_dropped(make: Make) {
+    let (mut net, mut a, b) = friends(make);
+    let chats = held(&a).1;
+    let mut mallory = impostor(make, b.account());
+    mallory.chat.request(&a.account(), None, NOW).unwrap();
+    mallory.work(&mut net, NOW);
+    let envelope = net.fetch(&a.device()).remove(0);
+    a.chat.receive(&envelope, NOW).unwrap();
+    assert_eq!(held(&a), (1, chats + 1));
+    a.chat.block(&b.account(), NOW).unwrap();
+    assert_eq!(held(&a), (0, chats));
+}
+
+fn a_repeated_request_is_held_once(make: Make) {
+    let (mut net, mut a, mut b) = strangers(make);
+    for now in [NOW, NOW + 7 * DAY] {
+        a.chat.request(&b.account(), None, now).unwrap();
+        a.work(&mut net, now);
+        for envelope in net.fetch(&b.device()) {
+            b.chat.receive(&envelope, now).unwrap();
+        }
+        assert_eq!(held(&b), (1, 1));
+    }
+    b.work(&mut net, NOW + 7 * DAY);
+    assert_eq!(held(&b), (0, 1));
+    b.chat.accept(&a.account(), NOW + 7 * DAY).unwrap();
+    settle(&mut net, &mut a, &mut b, NOW + 7 * DAY);
+    assert_connected(&mut a, &mut b);
 }

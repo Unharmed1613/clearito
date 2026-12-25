@@ -234,7 +234,8 @@
     <string name="problem_own_invitation">Das ist dein eigener Code.</string>
     <string name="match_address_book">Adressbuch abgleichen</string>
     <string name="address_book_title">Wer nutzt schon clearito?</string>
-    <string name="address_book_text">clearito schickt die Handynummern aus deinem Adressbuch an unseren Server, keine Namen. Er vergleicht sie, antwortet und speichert sie nicht.</string>
+    <string name="address_book_text">clearito schickt die Handynummern aus deinem Adressbuch an unseren Server, keine Namen. Er vergleicht sie, antwortet und speichert sie nicht. Verglichen werden nur deutsche Handynummern.</string>
+    <string name="address_book_partly">%1$,d von %2$,d Nummern wurden verglichen. Mehr geht im Moment nicht. Vergleiche morgen noch einmal, dann kommen die übrigen dran.</string>
     <string name="address_book_refused">clearito darf dein Adressbuch nicht lesen. Du kannst es in den App-Einstellungen erlauben.</string>
     <string name="compare">Abgleichen</string>
     <string name="skip">Überspringen</string>

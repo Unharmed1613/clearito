@@ -1,9 +1,13 @@
 package eu.clearito.app
 
+import eu.clearito.app.data.ApiException
 import eu.clearito.app.data.BookEntry
 import eu.clearito.app.data.blocks
+import eu.clearito.app.data.compare
 import eu.clearito.app.data.numbersToMatch
+import java.io.IOException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class AddressBookTest {
@@ -35,6 +39,43 @@ class AddressBookTest {
         assertEquals(emptyList<Int>(), sizes(0))
         assertEquals(listOf(3000), sizes(3000))
         assertEquals(listOf(3000, 3000, 1), sizes(6001))
+    }
+
+    /** Finds the last number of each block, but only [limit] numbers may be compared. */
+    private fun day(limit: Int, failure: Exception = ApiException("too_many_numbers")): (List<String>) -> List<String> {
+        var used = 0
+        return { block ->
+            used += block.size
+            if (used > limit) throw failure
+            listOf(block.last())
+        }
+    }
+
+    private val many = List(4200) { "$it" }
+
+    @Test
+    fun `what was found before the limit is kept`() {
+        for (failure in listOf(ApiException("too_many_numbers"), IOException())) {
+            val first = compare(many, 0, day(3000, failure))
+            assertEquals(listOf("2999"), first.found)
+            assertEquals(listOf(3000, 4200, 3000), listOf(first.compared, first.total, first.next))
+        }
+    }
+
+    @Test
+    fun `the next time goes on with the rest`() {
+        val rest = compare(many, 3000, day(3000))
+        assertEquals(listOf("4199"), rest.found)
+        assertEquals(listOf(1200, 0), listOf(rest.compared, rest.next))
+        // The address book has become smaller.
+        val all = compare(many.take(10), 3000, day(3000))
+        assertEquals(listOf(10, 0), listOf(all.compared, all.next))
+    }
+
+    @Test
+    fun `other refusals and a refusal at once are errors`() {
+        assertThrows(ApiException::class.java) { compare(many, 0, day(0)) }
+        assertThrows(ApiException::class.java) { compare(many, 0, day(3000, ApiException("session_invalid"))) }
     }
 
     @Test

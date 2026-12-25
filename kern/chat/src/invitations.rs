@@ -46,6 +46,11 @@ pub enum Opened {
     Requested,
 }
 
+pub(crate) fn is_open(tx: &Connection, secret: Option<&[u8; 16]>, now: i64) -> Result<bool, ChatError> {
+    let sql = "SELECT 1 FROM invitations WHERE secret = ?1 AND expires > ?2";
+    Ok(tx.query_row(sql, (secret, now), |_| Ok(())).optional()?.is_some())
+}
+
 /// Uses the secret up. Returns whether it was valid.
 pub(crate) fn redeem(tx: &Connection, secret: &[u8; 16], now: i64) -> Result<bool, ChatError> {
     let sql = "DELETE FROM invitations WHERE secret = ?1 AND expires > ?2";
@@ -86,9 +91,7 @@ impl ChatEngine {
 
     /// Whether nobody has used the invitation yet.
     pub fn invitation_is_open(&self, secret: &[u8; 16], now: i64) -> Result<bool, ChatError> {
-        let sql = "SELECT 1 FROM invitations WHERE secret = ?1 AND expires > ?2";
-        let found = self.db.query_row(sql, (secret, now), |_| Ok(())).optional()?;
-        Ok(found.is_some())
+        is_open(&self.db, Some(secret), now)
     }
 
     pub fn open_links(&self, now: i64) -> Result<Vec<OpenLink>, ChatError> {

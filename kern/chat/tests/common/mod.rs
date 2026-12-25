@@ -365,6 +365,13 @@ pub fn strangers(make: Make) -> (Net, Phone, Phone) {
     (net, a, b)
 }
 
+/// Somebody with a modified app who claims to be `account`. The real server does not know their key.
+pub fn impostor(make: Make, account: AccountId) -> Phone {
+    let mut phone = Phone::with_account(make, Some(account), "Mallory");
+    phone.work(&mut Net::default(), NOW);
+    phone
+}
+
 /// A has asked and B has accepted.
 pub fn friends(make: Make) -> (Net, Phone, Phone) {
     let (mut net, mut a, mut b) = strangers(make);

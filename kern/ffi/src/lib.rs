@@ -699,6 +699,11 @@ mod tests {
                             .package_taken(account, record, key, package, NOW)
                             .unwrap();
                     }
+                    Task::FetchAddress { account } => {
+                        let record = other.core.registration().unwrap().record;
+                        let key = other.envelope_key.clone();
+                        self.core.address_fetched(account, record, key, NOW).unwrap();
+                    }
                     Task::Deliver { id, envelope, .. } => {
                         out.push(envelope);
                         self.core.delivered(id, NOW).unwrap();
@@ -731,8 +736,9 @@ mod tests {
         );
         assert!(a.core.invitation_is_open(code.link.clone(), NOW).unwrap());
         a.receive(b.work(&a));
+        let answer = a.work(&b);
         assert!(!a.core.invitation_is_open(code.link, NOW).unwrap());
-        b.receive(a.work(&b));
+        b.receive(answer);
         a.receive(b.work(&a));
         let chat = a.core.chat_with(b.account()).unwrap().unwrap();
         (a, b, chat)

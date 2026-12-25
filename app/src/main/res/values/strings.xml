@@ -235,7 +235,8 @@
     <string name="problem_own_invitation">This is your own code.</string>
     <string name="match_address_book">Compare the address book</string>
     <string name="address_book_title">Who else uses clearito?</string>
-    <string name="address_book_text">clearito sends the mobile numbers in your address book to our server, but no names. It compares them, answers and does not store them.</string>
+    <string name="address_book_text">clearito sends the mobile numbers in your address book to our server, but no names. It compares them, answers and does not store them. Only German mobile numbers are compared.</string>
+    <string name="address_book_partly">%1$,d of %2$,d numbers were compared. More is not possible right now. Compare again tomorrow to check the rest.</string>
     <string name="address_book_refused">clearito may not read your address book. You can allow it in the app settings.</string>
     <string name="compare">Compare</string>
     <string name="skip">Skip</string>
